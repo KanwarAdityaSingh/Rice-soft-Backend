@@ -14,7 +14,7 @@ A comprehensive Purchase Management System for rice trading firms that manages c
 
 ## Tech Stack
 
-- **Node.js** (v18+)
+- **Node.js** (v22.23.4+; see `.nvmrc`)
 - **TypeScript** (v5.3)
 - **Express.js** - Web framework
 - **PostgreSQL** - Database
@@ -78,7 +78,7 @@ Rice-soft-Backend/
 
 ### Prerequisites
 
-- Node.js (v18 or higher)
+- Node.js v22.23.4 or higher (22.x LTS)
 - PostgreSQL (v12 or higher)
 - npm or yarn
 

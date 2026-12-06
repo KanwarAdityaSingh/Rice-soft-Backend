@@ -43,6 +43,13 @@ import { salesmanCommissionLedgerService } from './salesman-commission-ledger.se
 import { brokerCommissionLedgerService } from './broker-commission-ledger.service';
 import { couponAllotmentService } from './coupon-allotment.service';
 import { invoiceDispatchPublicService } from './invoice-dispatch-public.service';
+import { invoiceDispatchHandlingChargesService } from './invoice-dispatch-handling-charges.service';
+import type { DispatchHandlingChargeInput } from '../models/invoice-dispatch-handling-charge.model';
+import {
+  buildTransportChargeBreakdown,
+  parseOtherTransportCharges,
+  sumTransportChargeBreakdown,
+} from '../utils/invoice-dispatch-handling-charges';
 import { invoiceDispatchDocumentComplianceService } from './invoice-dispatch-document-compliance';
 import type { InvoiceDispatch } from '../models/invoice-dispatch.model';
 import type { InvoiceDispatchLine } from '../models/invoice-dispatch-line.model';
@@ -232,7 +239,7 @@ export class InvoiceDispatchService {
 
   /**
    * Debit FGI at destination when reversing a godown transfer.
-   * Fails if destination no longer has enough stock.
+   * Stock may go negative when the destination has already moved some of the quantity.
    */
   private async debitDestinationFgi(
     client: PoolClient,
@@ -273,13 +280,7 @@ export class InvoiceDispatchService {
 
     const row = existing.rows[0];
     const stockBefore = parseFloat(row.total_weight.toString());
-    if (stockBefore + 1e-6 < quantityKg) {
-      throw new ConflictError(
-        `Cannot reverse transfer: destination has ${stockBefore} kg but need to reverse ${quantityKg} kg for product ${productId}`
-      );
-    }
-
-    const stockAfter = Math.max(0, stockBefore - quantityKg);
+    const stockAfter = stockBefore - quantityKg;
     let newPackets = row.no_of_packets ?? 0;
     if (row.packaging_id) {
       const pkg = await packagingDAO.findById(row.packaging_id);
@@ -662,6 +663,12 @@ export class InvoiceDispatchService {
       bosVerificationToken = await invoiceDispatchPublicService.ensureBosVerificationToken(id);
     }
     const lines = await invoiceDispatchLineDAO.findByInvoiceDispatchId(id);
+    const other_transport_charges = parseOtherTransportCharges(dispatch.other_transport_charges);
+    const transport_charges = buildTransportChargeBreakdown({
+      ...dispatch,
+      other_transport_charges,
+    });
+    const transport_charge_total = sumTransportChargeBreakdown(transport_charges);
     const sales_sauda_ids = await invoiceDispatchSaudaDAO.getLinkedSaudaIds(id);
     let driver: InvoiceDispatchDriverSummary | null = null;
     if (dispatch.driver_id) {
@@ -674,6 +681,9 @@ export class InvoiceDispatchService {
       sales_sauda_ids: sales_sauda_ids.length > 0 ? sales_sauda_ids : [dispatch.sales_sauda_id],
       driver,
       lines,
+      other_transport_charges,
+      transport_charges,
+      transport_charge_total,
     };
   }
 
@@ -690,6 +700,10 @@ export class InvoiceDispatchService {
       driver_id?: string;
       lr_number?: string | null;
       transportation_cost?: number | null;
+      loading_charge?: number | null;
+      unloading_charge?: number | null;
+      bilty_charge?: number | null;
+      other_transport_charges?: DispatchHandlingChargeInput['other_transport_charges'];
       distance_km?: number;
       route_description?: string;
       usp?: string | null;
@@ -856,7 +870,7 @@ export class InvoiceDispatchService {
             vehicle_id: data.vehicle_id,
             driver_id: data.driver_id,
             lr_number: data.lr_number,
-            transportation_cost: data.transportation_cost,
+            transportation_cost: data.transportation_cost ?? null,
             distance_km: data.distance_km,
             route_description: data.route_description,
             usp: data.usp,
@@ -897,6 +911,20 @@ export class InvoiceDispatchService {
           );
         }
 
+        if (invoiceDispatchHandlingChargesService.hasHandlingInput(data)) {
+          await invoiceDispatchHandlingChargesService.persist(
+            dispatch.id,
+            {
+              transportation_cost: data.transportation_cost,
+              loading_charge: data.loading_charge,
+              unloading_charge: data.unloading_charge,
+              bilty_charge: data.bilty_charge,
+              other_transport_charges: data.other_transport_charges,
+            },
+            client
+          );
+        }
+
         return dispatch.id;
       });
     } catch (err: any) {
@@ -926,6 +954,10 @@ export class InvoiceDispatchService {
       driver_id?: string | null;
       lr_number?: string | null;
       transportation_cost?: number | null;
+      loading_charge?: number | null;
+      unloading_charge?: number | null;
+      bilty_charge?: number | null;
+      other_transport_charges?: DispatchHandlingChargeInput['other_transport_charges'];
       distance_km?: number | null;
       route_description?: string | null;
       usp?: string | null;
@@ -939,11 +971,37 @@ export class InvoiceDispatchService {
       await this.assertDriverAssignable(data.driver_id);
     }
 
-    const updated = await invoiceDispatchDAO.update(id, {
-      ...data,
+    const hasHandling = invoiceDispatchHandlingChargesService.hasHandlingInput(data);
+
+    if (hasHandling) {
+      await invoiceDispatchHandlingChargesService.persist(id, {
+        transportation_cost: data.transportation_cost,
+        loading_charge: data.loading_charge,
+        unloading_charge: data.unloading_charge,
+        bilty_charge: data.bilty_charge,
+        other_transport_charges: data.other_transport_charges,
+      });
+    }
+
+    const metaPatch = {
+      dispatch_date: data.dispatch_date,
+      transporter_id: data.transporter_id,
+      vehicle_id: data.vehicle_id,
+      driver_id: data.driver_id,
+      lr_number: data.lr_number,
+      distance_km: data.distance_km,
+      route_description: data.route_description,
+      usp: data.usp,
       updated_by: userId,
-    });
-    if (!updated) throw new NotFoundError('Invoice dispatch not found');
+    };
+    const hasMeta = Object.values(metaPatch).some((v) => v !== undefined);
+    if (hasMeta) {
+      const updated = await invoiceDispatchDAO.update(id, metaPatch);
+      if (!updated) throw new NotFoundError('Invoice dispatch not found');
+    } else if (!hasHandling) {
+      throw new ValidationError('No fields to update');
+    }
+
     return this.getById(id);
   }
 

@@ -20,7 +20,9 @@ const INVOICE_DISPATCH_SELECT = `
   id, sales_sauda_id, godown_id, to_godown_id, serial_number, internal_invoice_number,
   TO_CHAR(dispatch_date, 'YYYY-MM-DD') as dispatch_date, financial_year,
   party_name, party_address, party_gst_number, party_pan_number, transporter_id, vehicle_id,
-  driver_id, lr_number, transportation_cost, distance_km, route_description, usp, bilti_image_url, bilti_pdf_url,
+  driver_id, lr_number, transportation_cost,
+  loading_charge, unloading_charge, bilty_charge, other_transport_charges,
+  distance_km, route_description, usp, bilti_image_url, bilti_pdf_url,
   lr_image_url, lr_pdf_url, receiving_doc_image_url, receiving_doc_pdf_url,
   status, bos_verification_token,
   bos_verification_token_created_at,
@@ -146,10 +148,12 @@ export class InvoiceDispatchDAO {
       INSERT INTO invoice_dispatches (
         sales_sauda_id, godown_id, to_godown_id, internal_invoice_number, dispatch_date, financial_year,
         party_name, party_address, party_gst_number, party_pan_number,
-        transporter_id, vehicle_id, driver_id, lr_number, transportation_cost, distance_km, route_description, usp,
+        transporter_id, vehicle_id, driver_id, lr_number, transportation_cost,
+        loading_charge, unloading_charge, bilty_charge, other_transport_charges,
+        distance_km, route_description, usp,
         status, document_compliance_required, created_by
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, 'draft', true, $19)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, 'draft', true, $23)
       RETURNING ${INVOICE_DISPATCH_SELECT}
     `;
     const values = [
@@ -174,6 +178,10 @@ export class InvoiceDispatchDAO {
         ? String(data.lr_number).trim()
         : null,
       data.transportation_cost ?? null,
+      data.loading_charge ?? null,
+      data.unloading_charge ?? null,
+      data.bilty_charge ?? null,
+      JSON.stringify(data.other_transport_charges ?? []),
       data.distance_km ?? null,
       data.route_description ?? null,
       data.usp != null && String(data.usp).trim() !== '' ? String(data.usp).trim() : null,
@@ -203,7 +211,11 @@ export class InvoiceDispatchDAO {
     return result.rows[0] || null;
   }
 
-  async update(id: string, data: UpdateInvoiceDispatchDTO): Promise<InvoiceDispatch | null> {
+  async update(
+    id: string,
+    data: UpdateInvoiceDispatchDTO,
+    client?: PoolClient
+  ): Promise<InvoiceDispatch | null> {
     const fields: string[] = [];
     const values: any[] = [];
     let n = 1;
@@ -278,6 +290,22 @@ export class InvoiceDispatchDAO {
       fields.push(`transportation_cost = $${n++}`);
       values.push(data.transportation_cost ?? null);
     }
+    if (data.loading_charge !== undefined) {
+      fields.push(`loading_charge = $${n++}`);
+      values.push(data.loading_charge ?? null);
+    }
+    if (data.unloading_charge !== undefined) {
+      fields.push(`unloading_charge = $${n++}`);
+      values.push(data.unloading_charge ?? null);
+    }
+    if (data.bilty_charge !== undefined) {
+      fields.push(`bilty_charge = $${n++}`);
+      values.push(data.bilty_charge ?? null);
+    }
+    if (data.other_transport_charges !== undefined) {
+      fields.push(`other_transport_charges = $${n++}::jsonb`);
+      values.push(JSON.stringify(data.other_transport_charges ?? []));
+    }
     if (data.lr_number !== undefined) {
       fields.push(`lr_number = $${n++}`);
       values.push(
@@ -309,7 +337,9 @@ export class InvoiceDispatchDAO {
       WHERE id = $${n}
       RETURNING ${INVOICE_DISPATCH_SELECT}
     `;
-    const result = await db.query<InvoiceDispatch>(query, values);
+    const result = client
+      ? await client.query<InvoiceDispatch>(query, values)
+      : await db.query<InvoiceDispatch>(query, values);
     if (result.rows.length === 0) return null;
     logger.info('Invoice dispatch updated', { id });
     return result.rows[0];

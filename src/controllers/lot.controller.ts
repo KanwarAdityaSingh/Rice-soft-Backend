@@ -11,41 +11,12 @@ import {
   uuidSchema,
 } from '../utils/validators';
 import { NotFoundError } from '../utils/errors';
-import {
-  UpdateInwardSlipLotDTO,
-  InwardSlipLot,
-  InwardSlipLotResponse,
-} from '../models/inward-slip-lot.model';
+import { UpdateInwardSlipLotDTO } from '../models/inward-slip-lot.model';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { godownService } from '../services/godown.service';
 import { resolveLotRiceFromSauda } from '../utils/lot-rice-from-sauda';
 import { assertCanDeleteSerialNumber } from '../utils/sequential-serial';
-
-function toInwardSlipLotResponse(lot: InwardSlipLot): InwardSlipLotResponse {
-  return {
-    id: lot.id,
-    sauda_id: lot.sauda_id,
-    godown_id: lot.godown_id,
-    serial_number: Number(lot.serial_number),
-    lot_number: lot.lot_number,
-    rice_category: lot.rice_category,
-    rice_code_id: lot.rice_code_id,
-    rice_type: lot.rice_type,
-    rice_length_id: lot.rice_length_id,
-    no_of_bags: lot.no_of_bags,
-    bag_weight: lot.bag_weight ? parseFloat(lot.bag_weight.toString()) : null,
-    total_weight: lot.total_weight ? parseFloat(lot.total_weight.toString()) : null,
-    bill_weight: parseFloat(lot.bill_weight.toString()),
-    received_weight: parseFloat(lot.received_weight.toString()),
-    rate: parseFloat(lot.rate.toString()),
-    amount: lot.amount ? parseFloat(lot.amount.toString()) : null,
-    inward_slip_pass_created_at: lot.inward_slip_pass_created_at
-      ? lot.inward_slip_pass_created_at.toISOString()
-      : null,
-    created_at: lot.created_at.toISOString(),
-    updated_at: lot.updated_at.toISOString(),
-  };
-}
+import { toInwardSlipLotResponse, toInwardSlipLotResponsePlain } from '../utils/lot-response';
 
 export class LotController {
   async getAll(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
@@ -109,12 +80,17 @@ export class LotController {
         lotPayload.created_by = req.user.userId;
       }
 
-      const lot = await inwardSlipLotDAO.create({
+      const created = await inwardSlipLotDAO.create({
         ...lotPayload,
         ...riceSnapshot,
       });
+      const lot = await inwardSlipLotDAO.findById(created.id);
 
-      return ResponseHandler.created(res, toInwardSlipLotResponse(lot), 'Lot created successfully');
+      return ResponseHandler.created(
+        res,
+        lot ? toInwardSlipLotResponse(lot) : toInwardSlipLotResponsePlain(created),
+        'Lot created successfully'
+      );
     } catch (error) {
       next(error);
     }

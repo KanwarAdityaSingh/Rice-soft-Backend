@@ -13,10 +13,30 @@ import {
   ExpenseOverheadResponse,
   ExpenseEntityLinkResponse,
   ExpenseStatus,
+  ExpenseLineTransportBreakdownItem,
 } from '../models/expense.model';
 import { NotFoundError, ValidationError } from '../utils/errors';
 import { logger } from '../utils/logger';
 import { expenseLinkingService } from './expense-linking.service';
+import { expenseDispatchChargeLinesService } from './expense-dispatch-charge-lines.service';
+
+function parseTransportChargeBreakdown(raw: unknown): ExpenseLineTransportBreakdownItem[] {
+  if (!raw || !Array.isArray(raw)) return [];
+  return raw
+    .map((item) => {
+      if (!item || typeof item !== 'object') return null;
+      const o = item as Record<string, unknown>;
+      const label = String(o.label ?? '').trim();
+      const amount = parseFloat(String(o.amount ?? ''));
+      if (!label || !Number.isFinite(amount)) return null;
+      return {
+        charge_kind: String(o.charge_kind ?? 'other'),
+        label,
+        amount,
+      } satisfies ExpenseLineTransportBreakdownItem;
+    })
+    .filter(Boolean) as ExpenseLineTransportBreakdownItem[];
+}
 
 export function toExpenseLineResponse(line: any): ExpenseLineResponse {
   return {
@@ -32,6 +52,9 @@ export function toExpenseLineResponse(line: any): ExpenseLineResponse {
     vehicle_number: line.vehicle_number,
     from_location: line.from_location,
     to_location: line.to_location,
+    linked_entity_type: line.linked_entity_type ?? null,
+    linked_entity_id: line.linked_entity_id ?? null,
+    transport_charge_breakdown: parseTransportChargeBreakdown(line.transport_charge_breakdown),
   };
 }
 
@@ -49,12 +72,29 @@ export async function toExpenseEntityLinkResponse(link: any): Promise<ExpenseEnt
     link.entity_id
   );
 
-  return {
+  const response: ExpenseEntityLinkResponse = {
     id: link.id,
     entity_type: link.entity_type,
     entity_id: link.entity_id,
     entity_display: displayName,
   };
+
+  if (link.entity_type === 'invoice_dispatch') {
+    try {
+      const preview = await expenseDispatchChargeLinesService.buildInvoiceDispatchPreview(
+        link.entity_id
+      );
+      response.invoice_dispatch_transport = {
+        transport_charge_total: preview.transport_charge_total,
+        transport_charges: preview.transport_charges,
+        suggested_expense_line: preview.suggested_expense_line,
+      };
+    } catch {
+      // Dispatch may have no charge rows when loading an old link
+    }
+  }
+
+  return response;
 }
 
 export async function toExpenseResponse(
@@ -134,10 +174,17 @@ export class ExpenseService {
       // Create expense header
       const expense = await expenseDAO.create(data);
 
-      // Create lines if provided
+      // Create lines — auto-expand invoice_dispatch links into one line per charge when omitted
+      let linePayload = data.lines;
+      if (!linePayload?.length && data.entity_links?.length) {
+        linePayload = await expenseDispatchChargeLinesService.buildLinesFromEntityLinks(
+          data.entity_links
+        );
+      }
+
       let lines: any[] = [];
-      if (data.lines && data.lines.length > 0) {
-        lines = await expenseLineDAO.createMany(expense.id, data.lines);
+      if (linePayload && linePayload.length > 0) {
+        lines = await expenseLineDAO.createMany(expense.id, linePayload);
       }
 
       // Create overheads if provided

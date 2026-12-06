@@ -10,6 +10,10 @@ router.use(authenticate);
 
 // Special routes that must come before /:id
 router.get('/available-entities', expenseController.getAvailableEntities.bind(expenseController));
+router.get(
+  '/entity-transport-charge-lines',
+  expenseController.getEntityTransportChargeLines.bind(expenseController)
+);
 
 // Main CRUD routes
 router.get('/', expenseController.getAll.bind(expenseController));

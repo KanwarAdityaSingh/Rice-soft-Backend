@@ -15,6 +15,8 @@ import { AuthRequest } from '../middleware/auth.middleware';
 import { normalizeBuyerGstin } from '../constants/gst-state-codes';
 import { InvoiceDispatchLine } from '../models/invoice-dispatch-line.model';
 import { UpdateInvoiceDispatchDTO } from '../models/invoice-dispatch.model';
+import type { OtherTransportChargeInput } from '../models/invoice-dispatch-handling-charge.model';
+import { parseOtherTransportCharges } from '../utils/invoice-dispatch-handling-charges';
 import { buildDocumentCompliance } from '../services/invoice-dispatch-document-compliance';
 import {
   uploadToS3,
@@ -109,6 +111,20 @@ function formatDispatch(dispatch: any) {
       dispatch.transportation_cost != null
         ? parseFloat(dispatch.transportation_cost.toString())
         : null,
+    loading_charge:
+      dispatch.loading_charge != null ? parseFloat(String(dispatch.loading_charge)) : null,
+    unloading_charge:
+      dispatch.unloading_charge != null ? parseFloat(String(dispatch.unloading_charge)) : null,
+    bilty_charge:
+      dispatch.bilty_charge != null ? parseFloat(String(dispatch.bilty_charge)) : null,
+    other_transport_charges: parseOtherTransportCharges((dispatch as any).other_transport_charges),
+    transport_charges: Array.isArray((dispatch as any).transport_charges)
+      ? (dispatch as any).transport_charges
+      : [],
+    transport_charge_total:
+      (dispatch as any).transport_charge_total != null
+        ? Number((dispatch as any).transport_charge_total)
+        : 0,
     distance_km: dispatch.distance_km != null ? parseFloat(dispatch.distance_km.toString()) : null,
     route_description: dispatch.route_description,
     usp: dispatch.usp ?? null,
@@ -195,6 +211,10 @@ export class InvoiceDispatchController {
         driver_id?: string;
         lr_number?: string | null;
         transportation_cost?: number | null;
+        loading_charge?: number | null;
+        unloading_charge?: number | null;
+        bilty_charge?: number | null;
+        other_transport_charges?: OtherTransportChargeInput[];
         distance_km?: number;
         route_description?: string;
         usp?: string | null;
@@ -217,6 +237,10 @@ export class InvoiceDispatchController {
           driver_id: body.driver_id,
           lr_number: body.lr_number,
           transportation_cost: body.transportation_cost,
+          loading_charge: body.loading_charge,
+          unloading_charge: body.unloading_charge,
+          bilty_charge: body.bilty_charge,
+          other_transport_charges: body.other_transport_charges,
           distance_km: body.distance_km,
           route_description: body.route_description,
           usp: body.usp,
@@ -240,6 +264,10 @@ export class InvoiceDispatchController {
         driver_id?: string | null;
         lr_number?: string | null;
         transportation_cost?: number | null;
+        loading_charge?: number | null;
+        unloading_charge?: number | null;
+        bilty_charge?: number | null;
+        other_transport_charges?: OtherTransportChargeInput[];
         distance_km?: number | null;
         route_description?: string | null;
         usp?: string | null;

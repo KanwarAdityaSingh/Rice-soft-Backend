@@ -30,6 +30,10 @@ router.get('/:id/rates/history', productController.getRateHistory.bind(productCo
 router.patch('/:id/rates/history/:historyId', productController.updateRateHistoryPoint.bind(productController));
 router.get('/:id/rates', productController.getRates.bind(productController));
 router.put('/:id/rates', productController.setRates.bind(productController));
+router.delete(
+  '/:id/rates/:holding_capacity',
+  productController.deleteRate.bind(productController)
+);
 router.post(
   '/:id/upload-bag-image',
   businessCardUpload.single('file'),

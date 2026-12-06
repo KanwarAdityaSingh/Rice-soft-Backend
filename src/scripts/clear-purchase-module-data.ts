@@ -49,6 +49,21 @@ async function clearPurchaseModuleData() {
     logger.info('Deleting lot_inventory_audit...');
     await client.query('DELETE FROM lot_inventory_audit');
 
+    logger.info('Deleting invoice_dispatch_lot_allocations...');
+    await client.query('DELETE FROM invoice_dispatch_lot_allocations');
+
+    logger.info('Deleting sales_sauda_lines (purchase lot links)...');
+    await client.query('DELETE FROM sales_sauda_lines');
+
+    logger.info('Deleting invoice_dispatch_allocations...');
+    await client.query('DELETE FROM invoice_dispatch_allocations');
+
+    logger.info('Deleting invoice_dispatch_lines...');
+    await client.query('DELETE FROM invoice_dispatch_lines');
+
+    logger.info('Deleting invoice_dispatches...');
+    await client.query('DELETE FROM invoice_dispatches');
+
     logger.info('Deleting lot_inventory...');
     await client.query('DELETE FROM lot_inventory');
 
@@ -70,16 +85,8 @@ async function clearPurchaseModuleData() {
     await client.query('DELETE FROM e_way_bills');
     logger.info('Deleting e_invoices...');
     await client.query('DELETE FROM e_invoices');
-    logger.info('Deleting invoice_dispatch_allocations...');
-    await client.query('DELETE FROM invoice_dispatch_allocations');
-    logger.info('Deleting invoice_dispatch_lines...');
-    await client.query('DELETE FROM invoice_dispatch_lines');
-    logger.info('Deleting invoice_dispatches...');
-    await client.query('DELETE FROM invoice_dispatches');
     logger.info('Deleting inventory_ledger...');
     await client.query('DELETE FROM inventory_ledger');
-    logger.info('Deleting sales_sauda_lines...');
-    await client.query('DELETE FROM sales_sauda_lines');
     logger.info('Deleting sales_saudas...');
     await client.query('DELETE FROM sales_saudas');
 

@@ -24,12 +24,17 @@ const DISPATCH_LINE_SELECT = `
 `;
 
 export class InvoiceDispatchLineDAO {
-  async findByInvoiceDispatchId(invoiceDispatchId: string): Promise<InvoiceDispatchLine[]> {
+  async findByInvoiceDispatchId(
+    invoiceDispatchId: string,
+    client?: PoolClient
+  ): Promise<InvoiceDispatchLine[]> {
     const query = `
       SELECT ${DISPATCH_LINE_SELECT}
       FROM invoice_dispatch_lines WHERE invoice_dispatch_id = $1 ORDER BY id
     `;
-    const result = await db.query<InvoiceDispatchLine>(query, [invoiceDispatchId]);
+    const result = client
+      ? await client.query<InvoiceDispatchLine>(query, [invoiceDispatchId])
+      : await db.query<InvoiceDispatchLine>(query, [invoiceDispatchId]);
     return result.rows;
   }
 

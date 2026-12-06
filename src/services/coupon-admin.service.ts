@@ -112,6 +112,23 @@ export class CouponAdminService {
     });
   }
 
+  /** Revert a void coupon back to printed (available pool). */
+  async restoreVoidCouponToPrinted(code: string, userId?: string) {
+    return db.transaction(async (client) => {
+      const coupon = await this.couponDAO.findByCodeForUpdate(code.toUpperCase(), client);
+      if (!coupon) throw new NotFoundError('Coupon not found');
+      await this.assertCouponBatchNotLocked(coupon.coupon_batch_id, client);
+      await this.stateMachine.transition(
+        coupon,
+        'printed',
+        { changedBy: userId, reason: 'admin restore void to printed' },
+        client
+      );
+      const updated = await this.couponDAO.findByCode(code.toUpperCase(), client);
+      return updated!;
+    });
+  }
+
   async markCouponAllotted(code: string, userId?: string) {
     return db.transaction(async (client) => {
       const coupon = await this.couponDAO.findByCodeForUpdate(code.toUpperCase(), client);

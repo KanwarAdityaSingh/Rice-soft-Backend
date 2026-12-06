@@ -1,3 +1,9 @@
+import type { InvoiceDispatchTransportChargeResponse } from './invoice-dispatch-handling-charge.model';
+import type {
+  DispatchHandlingChargeInput,
+  OtherTransportCharge,
+} from './invoice-dispatch-handling-charge.model';
+
 export type InvoiceDispatchStatus = 'draft' | 'confirmed' | 'cancelled';
 
 /** Lean driver payload nested on invoice dispatch responses */
@@ -42,7 +48,12 @@ export interface InvoiceDispatch {
   driver_id: string | null;
   /** Lorry Receipt / transporter document number */
   lr_number: string | null;
+  /** Freight / transportation (lumpsum total). */
   transportation_cost: number | null;
+  loading_charge?: number | null;
+  unloading_charge?: number | null;
+  bilty_charge?: number | null;
+  other_transport_charges?: OtherTransportCharge[] | unknown;
   distance_km: number | null;
   route_description: string | null;
   usp: string | null;
@@ -75,6 +86,10 @@ export interface UpdateInvoiceDispatchDTO {
   driver_id?: string | null;
   lr_number?: string | null;
   transportation_cost?: number | null;
+  loading_charge?: number | null;
+  unloading_charge?: number | null;
+  bilty_charge?: number | null;
+  other_transport_charges?: OtherTransportCharge[] | null;
   distance_km?: number | null;
   route_description?: string | null;
   usp?: string | null;
@@ -104,6 +119,10 @@ export interface CreateInvoiceDispatchDTO {
   driver_id?: string;
   lr_number?: string | null;
   transportation_cost?: number | null;
+  loading_charge?: number | null;
+  unloading_charge?: number | null;
+  bilty_charge?: number | null;
+  other_transport_charges?: DispatchHandlingChargeInput['other_transport_charges'];
   distance_km?: number;
   route_description?: string;
   usp?: string | null;
@@ -131,6 +150,13 @@ export interface InvoiceDispatchResponse {
   driver?: InvoiceDispatchDriverSummary | null;
   lr_number: string | null;
   transportation_cost: number | null;
+  loading_charge: number | null;
+  unloading_charge: number | null;
+  bilty_charge: number | null;
+  other_transport_charges: OtherTransportCharge[];
+  /** Computed breakdown for expense UI (from columns + bag count). */
+  transport_charges: InvoiceDispatchTransportChargeResponse[];
+  transport_charge_total: number;
   distance_km: number | null;
   route_description: string | null;
   usp: string | null;

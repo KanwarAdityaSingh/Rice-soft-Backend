@@ -7,7 +7,7 @@ Follow these steps to get the Rice Soft Backend up and running:
 ### 1. Prerequisites
 
 Ensure you have the following installed:
-- Node.js (v18+): `node --version`
+- Node.js (v22.23.4+, LTS): `node --version` (repo ships `.nvmrc`; use `nvm use`)
 - PostgreSQL (v12+): `psql --version`
 - npm (v9+): `npm --version`
 

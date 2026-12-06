@@ -18,6 +18,11 @@ router.get('/getCouponBatchById/:batchId', couponAdminController.getCouponBatchB
 router.get('/exportBatchCodes/:batchId', couponAdminController.exportBatchCodes.bind(couponAdminController));
 router.post('/markBatchPrinted/:batchId', couponAdminController.markBatchPrinted.bind(couponAdminController));
 router.post('/markBatchAllotted/:batchId', couponAdminController.markBatchAllotted.bind(couponAdminController));
+router.post('/markBatchVoid/:batchId', couponAdminController.markBatchVoid.bind(couponAdminController));
+router.post(
+  '/markBatchRestorePrinted/:batchId',
+  couponAdminController.markBatchRestorePrinted.bind(couponAdminController)
+);
 router.post('/archiveCouponBatch/:batchId', couponAdminController.archiveCouponBatch.bind(couponAdminController));
 router.post('/voidCouponBatch/:batchId', couponAdminController.voidCouponBatch.bind(couponAdminController));
 router.post('/deleteCouponBatch/:batchId', couponAdminController.deleteCouponBatch.bind(couponAdminController));
@@ -29,6 +34,10 @@ router.get('/getCouponByCode/:code', couponAdminController.getCouponByCode.bind(
 router.post('/markCouponPrinted/:code', couponAdminController.markCouponPrinted.bind(couponAdminController));
 router.post('/markCouponAllotted/:code', couponAdminController.markCouponAllotted.bind(couponAdminController));
 router.post('/voidCoupon/:code', couponAdminController.voidCoupon.bind(couponAdminController));
+router.post(
+  '/restoreVoidCouponToPrinted/:code',
+  couponAdminController.restoreVoidCouponToPrinted.bind(couponAdminController)
+);
 
 router.get('/getAllRedemptions', couponAdminController.getAllRedemptions.bind(couponAdminController));
 router.get('/getPendingPayouts', couponAdminController.getPendingPayouts.bind(couponAdminController));

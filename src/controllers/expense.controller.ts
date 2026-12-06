@@ -6,6 +6,7 @@ import { expenseEntityLinkDAO } from '../dao/expense-entity-link.dao';
 import { expenseCategoryDAO } from '../dao/expense-category.dao';
 import { expenseService, toExpenseResponse } from '../services/expense.service';
 import { expenseLinkingService } from '../services/expense-linking.service';
+import { expenseDispatchChargeLinesService } from '../services/expense-dispatch-charge-lines.service';
 import { ResponseHandler } from '../utils/response';
 import { parsePaginationQuery, toPaginatedResult } from '../utils/pagination';
 import { parseSearchQuery } from '../utils/search';
@@ -208,6 +209,32 @@ export class ExpenseController {
       const reason = req.body.reason as string | undefined;
       const expense = await expenseService.cancelExpense(id, reason);
       return ResponseHandler.success(res, expense, 'Expense cancelled successfully');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getEntityTransportChargeLines(
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<Response | void> {
+    try {
+      const entityType = req.query.entity_type as string;
+      const entityId = req.query.entity_id as string;
+      if (!entityType || !entityId) {
+        return ResponseHandler.error(res, 'entity_type and entity_id are required', 400);
+      }
+      if (entityType !== 'invoice_dispatch') {
+        return ResponseHandler.error(
+          res,
+          'Only invoice_dispatch is supported for transport charge lines',
+          400
+        );
+      }
+      validate<string>(uuidSchema, entityId);
+      const preview = await expenseDispatchChargeLinesService.buildInvoiceDispatchPreview(entityId);
+      return ResponseHandler.success(res, preview);
     } catch (error) {
       next(error);
     }

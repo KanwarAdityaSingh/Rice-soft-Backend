@@ -64,7 +64,13 @@ export const createCouponBatchSchema = Joi.object({
  * mode=next_available → next N printed by batch_sequence.
  * mode=serial_range → printed coupons whose serial falls in [from, to].
  */
-export const markBatchAllottedSchema = Joi.object({
+/**
+ * Batch coupon selection by serial (shared by mark allotted / void / restore printed).
+ * Empty / omitted body → all matching coupons in batch.
+ * mode=next_available → next N by batch_sequence.
+ * mode=serial_range → coupons whose serial falls in [from, to].
+ */
+export const markBatchCouponSelectionSchema = Joi.object({
   mode: Joi.string().valid('next_available', 'serial_range').optional(),
   count: Joi.when('mode', {
     is: 'next_available',
@@ -84,6 +90,9 @@ export const markBatchAllottedSchema = Joi.object({
 })
   .optional()
   .default({});
+
+/** @deprecated Use markBatchCouponSelectionSchema — kept for existing imports */
+export const markBatchAllottedSchema = markBatchCouponSelectionSchema;
 
 export const verifyCouponSchema = Joi.object({
   code: couponCodeSchema.required(),

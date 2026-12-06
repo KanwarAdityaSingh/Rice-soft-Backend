@@ -1048,6 +1048,11 @@ export const updateSalesSaudaSchema = Joi.object({
   .and('broker_commission', 'broker_commission_type')
   .min(1);
 
+export const otherTransportChargeItemSchema = Joi.object({
+  name: Joi.string().trim().min(1).max(255).required(),
+  amount: Joi.number().min(0).precision(2).required(),
+});
+
 // Invoice Dispatch validation schemas
 export const createInvoiceDispatchSchema = Joi.object({
   /** Legacy single-sauda create. Prefer sales_sauda_ids for multi-sauda clubbing. */
@@ -1073,6 +1078,10 @@ export const createInvoiceDispatchSchema = Joi.object({
   /** Lorry Receipt / transporter document number */
   lr_number: Joi.string().optional().allow(null, '').trim().max(100),
   transportation_cost: Joi.number().optional().min(0).precision(2).allow(null),
+  loading_charge: Joi.number().optional().min(0).precision(2).allow(null),
+  unloading_charge: Joi.number().optional().min(0).precision(2).allow(null),
+  bilty_charge: Joi.number().optional().min(0).precision(2).allow(null),
+  other_transport_charges: Joi.array().items(otherTransportChargeItemSchema).max(20).optional(),
   distance_km: Joi.number().optional().min(0).allow(null),
   route_description: Joi.string().optional().allow(null, '').max(1000),
   usp: Joi.string().optional().allow(null, '').max(2000),
@@ -1122,6 +1131,10 @@ export const updateInvoiceDispatchSchema = Joi.object({
   driver_id: Joi.string().optional().uuid().allow(null),
   lr_number: Joi.string().optional().allow(null, '').trim().max(100),
   transportation_cost: Joi.number().optional().min(0).precision(2).allow(null),
+  loading_charge: Joi.number().optional().min(0).precision(2).allow(null),
+  unloading_charge: Joi.number().optional().min(0).precision(2).allow(null),
+  bilty_charge: Joi.number().optional().min(0).precision(2).allow(null),
+  other_transport_charges: Joi.array().items(otherTransportChargeItemSchema).max(20).optional(),
   distance_km: Joi.number().optional().min(0).allow(null),
   route_description: Joi.string().optional().allow(null, '').max(1000),
   usp: Joi.string().optional().allow(null, '').max(2000),
@@ -1729,6 +1742,12 @@ export const setProductRatesSchema = Joi.object({
     .min(1),
 });
 
+/** Path param holding_capacity for DELETE /products/:id/rates/:holding_capacity */
+export const productRateHoldingCapacityParamSchema = Joi.number()
+  .integer()
+  .required()
+  .valid(5, 10, 25, 26, 30, 50);
+
 /** Body for PATCH /products/:id/rates/history/:historyId — correct one historical rate value */
 export const updateProductRateHistorySchema = Joi.object({
   rate: Joi.number().required().min(0).precision(2),
@@ -1753,6 +1772,12 @@ export const productRateHistoryQuerySchema = Joi.object({
 export const suggestedRateQuerySchema = Joi.object({
   product_id: Joi.string().required().uuid(),
   packaging_id: Joi.string().required().uuid(),
+});
+
+/** Body for PUT /rate-list/terms-and-conditions */
+export const updateRateListTermsSchema = Joi.object({
+  content: Joi.string().required().trim().min(1).max(20000),
+  updated_by: Joi.forbidden(),
 });
 
 // Packaging Master — fixed specification only (purchase fields rejected)
@@ -2221,6 +2246,12 @@ export const updateExpenseCategorySchema = Joi.object({
 }).min(1);
 
 // Expense Line schema
+const expenseLineTransportBreakdownItemSchema = Joi.object({
+  charge_kind: Joi.string().required().max(50),
+  label: Joi.string().required().max(255),
+  amount: Joi.number().required().min(0),
+});
+
 const expenseLineSchema = Joi.object({
   line_number: Joi.number().integer().positive().required(),
   description: Joi.string().required().min(1),
@@ -2233,6 +2264,12 @@ const expenseLineSchema = Joi.object({
   vehicle_number: Joi.string().optional().allow(null, '').max(50),
   from_location: Joi.string().optional().allow(null, '').max(100),
   to_location: Joi.string().optional().allow(null, '').max(100),
+  linked_entity_type: Joi.string().optional().allow(null, '').max(50),
+  linked_entity_id: Joi.string().uuid().optional().allow(null, ''),
+  transport_charge_breakdown: Joi.array()
+    .items(expenseLineTransportBreakdownItemSchema)
+    .max(50)
+    .optional(),
 });
 
 // Expense Overhead schema

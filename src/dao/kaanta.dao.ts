@@ -3,6 +3,7 @@ import { db } from '../database/connection';
 import { Kaanta, CreateKaantaDTO, UpdateKaantaDTO, type BagType } from '../models/kaanta.model';
 import { logger } from '../utils/logger';
 import { BadRequestError } from '../utils/errors';
+import { inwardSlipPassDateForLot } from '../utils/inward-slip-pass-date';
 import { resolveLotRiceFromSauda } from '../utils/lot-rice-from-sauda';
 import { assertCanDeleteSerialNumber } from '../utils/sequential-serial';
 import { saudaDAO } from './sauda.dao';
@@ -378,7 +379,7 @@ export class KaantaDAO {
         bill_weight: sauda.quantity || 0,
         received_weight: createdKaanta.kaanta_weight || 0,
         rate: sauda.rate,
-        inward_slip_pass_created_at: isp.created_at,
+        inward_slip_pass_created_at: inwardSlipPassDateForLot(isp.date),
         created_by: createdKaanta.created_by || undefined,
       };
 

@@ -99,7 +99,7 @@ export interface LotSummaryDetails {
   received_weight: number;
   rate: number;
   amount: number | null;
-  /** ISO timestamp from lot.inward_slip_pass_created_at when set */
+  /** ISO timestamp (UTC midnight) for inward slip pass business date on the lot */
   inward_slip_pass_created_at: string | null;
 }
 

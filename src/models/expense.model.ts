@@ -38,6 +38,12 @@ export interface Expense {
   updated_by: string | null;
 }
 
+export interface ExpenseLineTransportBreakdownItem {
+  charge_kind: string;
+  label: string;
+  amount: number;
+}
+
 export interface ExpenseLine {
   id: string;
   expense_id: string;
@@ -52,6 +58,9 @@ export interface ExpenseLine {
   vehicle_number: string | null;
   from_location: string | null;
   to_location: string | null;
+  linked_entity_type: string | null;
+  linked_entity_id: string | null;
+  transport_charge_breakdown: ExpenseLineTransportBreakdownItem[] | unknown;
   created_at: Date;
   updated_at: Date;
 }
@@ -111,6 +120,10 @@ export interface CreateExpenseLineDTO {
   vehicle_number?: string;
   from_location?: string;
   to_location?: string;
+  linked_entity_type?: string;
+  linked_entity_id?: string;
+  /** Part B style nested charges; line amount = sum of breakdown amounts. */
+  transport_charge_breakdown?: ExpenseLineTransportBreakdownItem[];
 }
 
 export interface CreateExpenseOverheadDTO {
@@ -200,6 +213,9 @@ export interface ExpenseLineResponse {
   vehicle_number: string | null;
   from_location: string | null;
   to_location: string | null;
+  linked_entity_type: string | null;
+  linked_entity_id: string | null;
+  transport_charge_breakdown: ExpenseLineTransportBreakdownItem[];
 }
 
 export interface ExpenseOverheadResponse {
@@ -213,12 +229,45 @@ export interface ExpenseEntityLinkResponse {
   entity_type: string;
   entity_id: string;
   entity_display?: string;
+  /** Populated for invoice_dispatch links — charge breakdown + suggested expense lines. */
+  invoice_dispatch_transport?: {
+    transport_charge_total: number;
+    transport_charges: AvailableEntityTransportCharge[];
+    suggested_expense_line: SuggestedExpenseLineFromEntity;
+  };
+}
+
+export interface AvailableEntityTransportCharge {
+  charge_kind: string;
+  label: string;
+  amount: number;
 }
 
 export interface AvailableEntity {
   id: string;
   display_name: string;
   date: string;
+  /** Sum of all handling charges on the dispatch (for display only — do not use as a single expense line). */
   amount?: number;
   party_name?: string;
+  transport_charges?: AvailableEntityTransportCharge[];
+  /** One trip line for this dispatch; Part B charges are inside transport_charge_breakdown. */
+  suggested_expense_line?: SuggestedExpenseLineFromEntity;
+}
+
+/** Prefill for one expense line when linking an invoice dispatch (breakdown nested inside). */
+export interface SuggestedExpenseLineFromEntity {
+  line_number: number;
+  description: string;
+  quantity?: number;
+  unit?: string;
+  rate?: number;
+  amount: number;
+  reference_number?: string;
+  vehicle_number?: string;
+  from_location?: string;
+  to_location?: string;
+  linked_entity_type?: string;
+  linked_entity_id?: string;
+  transport_charge_breakdown: ExpenseLineTransportBreakdownItem[];
 }

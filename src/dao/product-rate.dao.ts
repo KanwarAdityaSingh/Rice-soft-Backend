@@ -39,6 +39,38 @@ export class ProductRateDAO {
     return Number(row.rate);
   }
 
+  /**
+   * Removes the current suggested rate for (product, holding_capacity).
+   * Does not delete product_rate_history (audit / charts).
+   */
+  async deleteByProductAndHoldingCapacity(
+    productId: string,
+    holdingCapacity: PackagingWeight | number | string
+  ): Promise<ProductRate | null> {
+    const capacityInt = Math.round(Number(holdingCapacity));
+    if (!isPackagingWeight(capacityInt)) return null;
+
+    const result = await db.query<ProductRate>(
+      `
+      DELETE FROM product_rates
+      WHERE product_id = $1 AND holding_capacity = $2
+      RETURNING id, product_id, holding_capacity, rate,
+                to_char(effective_date, 'YYYY-MM-DD') AS effective_date,
+                created_at, updated_at
+    `,
+      [productId, capacityInt]
+    );
+    const row = result.rows[0] ?? null;
+    if (row) {
+      logger.info('Product rate deleted', {
+        product_id: productId,
+        holding_capacity: capacityInt,
+        id: row.id,
+      });
+    }
+    return row;
+  }
+
   async findByProductId(productId: string): Promise<ProductRate[]> {
     const query = `
       SELECT id, product_id, holding_capacity, rate,

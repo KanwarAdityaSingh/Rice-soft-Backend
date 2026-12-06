@@ -7,6 +7,12 @@ import {
   AvailableEntity,
 } from '../models/expense.model';
 import { ValidationError } from '../utils/errors';
+import {
+  buildTransportChargeBreakdown,
+  parseOtherTransportCharges,
+  totalTransportCostFromDispatch,
+} from '../utils/invoice-dispatch-handling-charges';
+import { expenseDispatchChargeLinesService } from './expense-dispatch-charge-lines.service';
 
 /** Entity types that must have transportation_cost > 0 to be linkable. */
 const TRANSPORT_COST_ENTITY_TYPES = new Set(['invoice_dispatch', 'inward_slip_pass']);
@@ -30,7 +36,6 @@ export class ExpenseLinkingService {
       date_from?: string;
       date_to?: string;
       status?: string;
-      /** When set, only return invoice_dispatch / inward_slip_pass for this transporter. */
       transporter_id?: string;
     }
   ): Promise<AvailableEntity[]> {
@@ -40,39 +45,64 @@ export class ExpenseLinkingService {
     switch (entityType) {
       case 'invoice_dispatch': {
         const invoices = await invoiceDispatchDAO.findAll(
-          filters?.godown_id,
-          undefined, // sales_sauda_id
+          undefined,
           filters?.status as any,
-          undefined, // to_godown_id
+          filters?.godown_id,
+          undefined,
           { limit: 1000, offset: 0 }
         );
 
-        // Only invoices with transportation cost (and matching transporter when provided)
-        const withTransport = invoices.rows.filter((inv) => {
-          if (!hasPositiveTransportationCost(inv.transportation_cost)) return false;
-          if (transporterId && inv.transporter_id !== transporterId) return false;
-          return true;
-        });
-        const invoiceIds = withTransport.map((inv) => inv.id);
+        const withTransport: Array<{
+          invoice: (typeof invoices.rows)[0];
+          total: number;
+          breakdown: ReturnType<typeof buildTransportChargeBreakdown>;
+        }> = [];
+
+        for (const invoice of invoices.rows) {
+          if (transporterId && invoice.transporter_id !== transporterId) continue;
+          const other = parseOtherTransportCharges(invoice.other_transport_charges);
+          const dispatchView = { ...invoice, other_transport_charges: other };
+          const total = totalTransportCostFromDispatch(dispatchView);
+          if (total <= 0) continue;
+          withTransport.push({
+            invoice,
+            total,
+            breakdown: buildTransportChargeBreakdown(dispatchView),
+          });
+        }
+
+        const linkableIds = withTransport.map((row) => row.invoice.id);
         const linkedMap = await expenseEntityLinkDAO.findLinkedExpensesByEntities(
           'invoice_dispatch',
-          invoiceIds
+          linkableIds
         );
 
-        for (const invoice of withTransport) {
+        for (const { invoice, total, breakdown } of withTransport) {
           if (!linkedMap.has(invoice.id)) {
             const displayDate = invoice.dispatch_date
-              ? (typeof invoice.dispatch_date === 'string'
-                  ? invoice.dispatch_date
-                  : invoice.dispatch_date.toISOString().split('T')[0])
+              ? typeof invoice.dispatch_date === 'string'
+                ? invoice.dispatch_date
+                : invoice.dispatch_date.toISOString().split('T')[0]
               : '';
+
+            const otherCharges = parseOtherTransportCharges(invoice.other_transport_charges);
+            const preview = await expenseDispatchChargeLinesService.previewFromDispatch({
+              ...invoice,
+              other_transport_charges: otherCharges,
+            });
 
             availableEntities.push({
               id: invoice.id,
               display_name: `${invoice.internal_invoice_number} - ${invoice.party_name}`,
               date: displayDate,
-              amount: toTransportAmount(invoice.transportation_cost),
+              amount: total,
               party_name: invoice.party_name,
+              transport_charges: breakdown.map((c) => ({
+                charge_kind: c.charge_kind,
+                label: c.label,
+                amount: c.amount,
+              })),
+              suggested_expense_line: preview.suggested_expense_line,
             });
           }
         }
@@ -80,11 +110,10 @@ export class ExpenseLinkingService {
       }
 
       case 'inward_slip_pass': {
-        const isps = await inwardSlipPassDAO.findAll(
-          undefined, // sauda_id
-          filters?.godown_id,
-          { limit: 1000, offset: 0 }
-        );
+        const isps = await inwardSlipPassDAO.findAll(undefined, filters?.godown_id, {
+          limit: 1000,
+          offset: 0,
+        });
 
         const withTransport = isps.rows.filter((isp) => {
           if (!hasPositiveTransportationCost(isp.transportation_cost)) return false;
@@ -113,10 +142,10 @@ export class ExpenseLinkingService {
 
       case 'sales_sauda': {
         const saudas = await salesSaudaDAO.findAll(
-          undefined, // sales_party_id
-          undefined, // status
-          undefined, // financial_year
-          'all', // movement_type
+          undefined,
+          undefined,
+          undefined,
+          'all',
           { limit: 1000, offset: 0 }
         );
 
@@ -128,10 +157,12 @@ export class ExpenseLinkingService {
 
         for (const sauda of saudas.rows) {
           if (!linkedMap.has(sauda.id)) {
-            const displayDate = sauda.sauda_date 
-              ? (typeof sauda.sauda_date === 'string' ? sauda.sauda_date : sauda.sauda_date.toISOString().split('T')[0])
+            const displayDate = sauda.sauda_date
+              ? typeof sauda.sauda_date === 'string'
+                ? sauda.sauda_date
+                : sauda.sauda_date.toISOString().split('T')[0]
               : '';
-            
+
             availableEntities.push({
               id: sauda.id,
               display_name: `Sauda #${sauda.id.substring(0, 8)}`,
@@ -158,16 +189,12 @@ export class ExpenseLinkingService {
     const expectedTransporterId = options?.transporter_id?.trim() || undefined;
 
     for (const link of links) {
-      // Check if entity exists
       const exists = await this.entityExists(link.entity_type, link.entity_id);
       if (!exists) {
-        errors.push(
-          `${link.entity_type} with ID ${link.entity_id} not found`
-        );
+        errors.push(`${link.entity_type} with ID ${link.entity_id} not found`);
         continue;
       }
 
-      // Transport-linkable entities must have transportation_cost > 0
       if (TRANSPORT_COST_ENTITY_TYPES.has(link.entity_type)) {
         const transportCost = await this.getEntityTransportationCost(
           link.entity_type,
@@ -180,7 +207,6 @@ export class ExpenseLinkingService {
           continue;
         }
 
-        // When payee is a transporter, entity must belong to that transporter
         if (expectedTransporterId) {
           const entityTransporterId = await this.getEntityTransporterId(
             link.entity_type,
@@ -190,20 +216,16 @@ export class ExpenseLinkingService {
             errors.push(
               `${link.entity_type} ${link.entity_id} is not for the selected transporter`
             );
-            continue;
           }
         }
       }
 
-      // Check if already linked
       const isLinked = await expenseEntityLinkDAO.isEntityLinked(
         link.entity_type,
         link.entity_id
       );
       if (isLinked) {
-        errors.push(
-          `${link.entity_type} ${link.entity_id} is already linked to another expense`
-        );
+        errors.push(`${link.entity_type} ${link.entity_id} is already linked to another expense`);
       }
     }
 
@@ -219,9 +241,12 @@ export class ExpenseLinkingService {
     switch (entityType) {
       case 'invoice_dispatch': {
         const invoice = await invoiceDispatchDAO.findById(entityId);
-        return invoice?.transportation_cost != null
-          ? parseFloat(String(invoice.transportation_cost))
-          : null;
+        if (!invoice) return null;
+        const total = totalTransportCostFromDispatch({
+          ...invoice,
+          other_transport_charges: parseOtherTransportCharges(invoice.other_transport_charges),
+        });
+        return total > 0 ? total : null;
       }
       case 'inward_slip_pass': {
         const isp = await inwardSlipPassDAO.findById(entityId);
@@ -262,7 +287,6 @@ export class ExpenseLinkingService {
           }
           break;
         }
-
         case 'inward_slip_pass': {
           const isp = await inwardSlipPassDAO.findById(entityId);
           if (isp) {
@@ -270,7 +294,6 @@ export class ExpenseLinkingService {
           }
           break;
         }
-
         case 'sales_sauda': {
           const sauda = await salesSaudaDAO.findById(entityId);
           if (sauda) {
@@ -279,8 +302,8 @@ export class ExpenseLinkingService {
           break;
         }
       }
-    } catch (error) {
-      // If entity not found or error, return generic display
+    } catch {
+      // fall through
     }
 
     return `${entityType} ${entityId.substring(0, 8)}`;
@@ -289,25 +312,16 @@ export class ExpenseLinkingService {
   private async entityExists(entityType: string, entityId: string): Promise<boolean> {
     try {
       switch (entityType) {
-        case 'invoice_dispatch': {
-          const invoice = await invoiceDispatchDAO.findById(entityId);
-          return invoice !== null;
-        }
-
-        case 'inward_slip_pass': {
-          const isp = await inwardSlipPassDAO.findById(entityId);
-          return isp !== null;
-        }
-
-        case 'sales_sauda': {
-          const sauda = await salesSaudaDAO.findById(entityId);
-          return sauda !== null;
-        }
-
+        case 'invoice_dispatch':
+          return (await invoiceDispatchDAO.findById(entityId)) !== null;
+        case 'inward_slip_pass':
+          return (await inwardSlipPassDAO.findById(entityId)) !== null;
+        case 'sales_sauda':
+          return (await salesSaudaDAO.findById(entityId)) !== null;
         default:
           return false;
       }
-    } catch (error) {
+    } catch {
       return false;
     }
   }

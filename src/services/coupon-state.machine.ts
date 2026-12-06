@@ -13,7 +13,7 @@ const ALLOWED_TRANSITIONS: Record<CouponStatus, CouponStatus[]> = {
   allotted: ['redeemed', 'void', 'expired', 'printed'],
   redeemed: [],
   expired: [],
-  void: [],
+  void: ['printed'],
 };
 
 export class CouponStateMachine {

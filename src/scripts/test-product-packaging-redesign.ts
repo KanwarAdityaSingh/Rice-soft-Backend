@@ -187,11 +187,11 @@ async function main() {
       name: `Test Product B ${suffix}`,
       brand_id: testBrandId,
       rice_category: 'non_basmati',
-      rice_variant: 'parboiled',
+      rice_variant: 'white_sella',
       bag_image_url: 'https://example.com/bag2.png',
     });
-    assert(p2.rice_variant === 'parboiled', `rice_variant ${p2.rice_variant}`);
-    assert(p2.rice_type === 'parboiled', `rice_type dual-write ${p2.rice_type}`);
+    assert(p2.rice_variant === 'white_sella', `rice_variant ${p2.rice_variant}`);
+    assert(p2.rice_type === 'white_sella', `rice_type dual-write ${p2.rice_type}`);
     const n1 = Number(productCode.split('-').pop());
     const n2 = Number((p2.product_code || '').split('-').pop());
     assert(n2 === n1 + 1, `codes not sequential: ${productCode} then ${p2.product_code}`);

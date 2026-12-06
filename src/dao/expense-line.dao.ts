@@ -40,9 +40,10 @@ export class ExpenseLineDAO {
     const query = `
       INSERT INTO expense_lines (
         expense_id, line_number, description, quantity, unit, rate, amount,
-        reference_number, reference_date, vehicle_number, from_location, to_location
+        reference_number, reference_date, vehicle_number, from_location, to_location,
+        linked_entity_type, linked_entity_id, transport_charge_breakdown
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb)
       RETURNING *
     `;
 
@@ -59,6 +60,9 @@ export class ExpenseLineDAO {
       data.vehicle_number || null,
       data.from_location || null,
       data.to_location || null,
+      data.linked_entity_type || null,
+      data.linked_entity_id || null,
+      JSON.stringify(data.transport_charge_breakdown ?? []),
     ];
 
     const result = await db.query(query, values);
@@ -76,7 +80,7 @@ export class ExpenseLineDAO {
 
     for (const line of lines) {
       valueSets.push(
-        `($${paramCount++}, $${paramCount++}, $${paramCount++}, $${paramCount++}, $${paramCount++}, $${paramCount++}, $${paramCount++}, $${paramCount++}, $${paramCount++}, $${paramCount++}, $${paramCount++}, $${paramCount++})`
+        `($${paramCount++}, $${paramCount++}, $${paramCount++}, $${paramCount++}, $${paramCount++}, $${paramCount++}, $${paramCount++}, $${paramCount++}, $${paramCount++}, $${paramCount++}, $${paramCount++}, $${paramCount++}, $${paramCount++}, $${paramCount++}, $${paramCount++}::jsonb)`
       );
       values.push(
         expenseId,
@@ -90,14 +94,18 @@ export class ExpenseLineDAO {
         line.reference_date || null,
         line.vehicle_number || null,
         line.from_location || null,
-        line.to_location || null
+        line.to_location || null,
+        line.linked_entity_type || null,
+        line.linked_entity_id || null,
+        JSON.stringify(line.transport_charge_breakdown ?? [])
       );
     }
 
     const query = `
       INSERT INTO expense_lines (
         expense_id, line_number, description, quantity, unit, rate, amount,
-        reference_number, reference_date, vehicle_number, from_location, to_location
+        reference_number, reference_date, vehicle_number, from_location, to_location,
+        linked_entity_type, linked_entity_id, transport_charge_breakdown
       )
       VALUES ${valueSets.join(', ')}
       RETURNING *

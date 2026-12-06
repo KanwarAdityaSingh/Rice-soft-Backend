@@ -11,7 +11,7 @@ import { cashfreePayoutService } from '../services/cashfree-payout.service';
 import { PayoutAttemptDAO } from '../dao/payout-attempt.dao';
 import {
   createCouponBatchSchema,
-  markBatchAllottedSchema,
+  markBatchCouponSelectionSchema,
   markRedemptionPaidSchema,
   createPromotionRuleSchema,
   updatePromotionRuleSchema,
@@ -39,7 +39,7 @@ import { BadRequestError } from '../utils/errors';
 import { parsePaginationQuery, toPaginatedResult } from '../utils/pagination';
 import { parseSearchQuery } from '../utils/search';
 import { logger } from '../utils/logger';
-import type { MarkBatchAllottedSelection } from '../services/coupon-batch.service';
+import type { MarkBatchCouponSelection } from '../services/coupon-batch.service';
 
 export class CouponAdminController {
   async createCouponBatch(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
@@ -135,8 +135,8 @@ export class CouponAdminController {
   async markBatchAllotted(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
     try {
       const batchId = validate<string>(uuidSchema, req.params.batchId);
-      const selection = validate<MarkBatchAllottedSelection>(
-        markBatchAllottedSchema,
+      const selection = validate<MarkBatchCouponSelection>(
+        markBatchCouponSelectionSchema,
         req.body ?? {}
       );
       const result = await couponBatchService.markBatchAllotted(
@@ -145,6 +145,46 @@ export class CouponAdminController {
         selection
       );
       return ResponseHandler.success(res, result, 'Batch marked allotted');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async markBatchVoid(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
+    try {
+      const batchId = validate<string>(uuidSchema, req.params.batchId);
+      const selection = validate<MarkBatchCouponSelection>(
+        markBatchCouponSelectionSchema,
+        req.body ?? {}
+      );
+      const result = await couponBatchService.markBatchVoid(
+        batchId,
+        req.user?.userId,
+        selection
+      );
+      return ResponseHandler.success(res, result, 'Batch coupons voided');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async markBatchRestorePrinted(
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<Response | void> {
+    try {
+      const batchId = validate<string>(uuidSchema, req.params.batchId);
+      const selection = validate<MarkBatchCouponSelection>(
+        markBatchCouponSelectionSchema,
+        req.body ?? {}
+      );
+      const result = await couponBatchService.markBatchRestorePrinted(
+        batchId,
+        req.user?.userId,
+        selection
+      );
+      return ResponseHandler.success(res, result, 'Void coupons restored to printed');
     } catch (error) {
       next(error);
     }
@@ -242,6 +282,20 @@ export class CouponAdminController {
       const code = String(req.params.code).toUpperCase();
       const coupon = await couponAdminService.markCouponPrinted(code, req.user?.userId);
       return ResponseHandler.success(res, coupon, 'Coupon marked printed');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async restoreVoidCouponToPrinted(
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<Response | void> {
+    try {
+      const code = String(req.params.code).toUpperCase();
+      const coupon = await couponAdminService.restoreVoidCouponToPrinted(code, req.user?.userId);
+      return ResponseHandler.success(res, coupon, 'Coupon restored to printed');
     } catch (error) {
       next(error);
     }

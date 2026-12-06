@@ -1,5 +1,10 @@
 import { db } from '../database/connection';
-import { InwardSlipLot, CreateInwardSlipLotDTO, UpdateInwardSlipLotDTO } from '../models/inward-slip-lot.model';
+import {
+  InwardSlipLot,
+  InwardSlipLotEnriched,
+  CreateInwardSlipLotDTO,
+  UpdateInwardSlipLotDTO,
+} from '../models/inward-slip-lot.model';
 import { logger } from '../utils/logger';
 import { buildNormalizedSearchClause } from '../utils/search';
 
@@ -7,6 +12,28 @@ const LOT_COLUMNS = `
   id, sauda_id, godown_id, serial_number, lot_number, rice_category, rice_code_id, rice_type, rice_length_id,
   no_of_bags, bag_weight, total_weight, bill_weight, received_weight, rate, amount,
   inward_slip_pass_created_at, created_at, updated_at, created_by, updated_by
+`;
+
+const LOT_ISP_JOIN = `
+  LEFT JOIN kaantas k_isp ON k_isp.sauda_id = isl.sauda_id
+    AND isl.lot_number = 'LOT-' || k_isp.kaanta_id
+  LEFT JOIN inward_slip_passes isp ON isp.id = k_isp.inward_slip_pass_id
+`;
+
+const LOT_ISP_SELECT = `
+  isp.id AS inward_slip_pass_id,
+  isp.slip_number AS inward_slip_pass_slip_number,
+  isp.date AS inward_slip_pass_isp_date,
+  isp.party_name AS inward_slip_pass_party_name,
+  k_isp.kaanta_id AS kaanta_id
+`;
+
+const LOT_SELECT_ENRICHED = `
+  isl.id, isl.sauda_id, isl.godown_id, isl.serial_number, isl.lot_number, isl.rice_category, isl.rice_code_id,
+  isl.rice_type, isl.rice_length_id, isl.no_of_bags, isl.bag_weight, isl.total_weight, isl.bill_weight,
+  isl.received_weight, isl.rate, isl.amount, isl.inward_slip_pass_created_at, isl.created_at, isl.updated_at,
+  isl.created_by, isl.updated_by,
+  ${LOT_ISP_SELECT}
 `;
 
 export class InwardSlipLotDAO {
@@ -23,7 +50,7 @@ export class InwardSlipLotDAO {
     godownId?: string,
     pagination?: { limit: number; offset: number },
     search?: string
-  ): Promise<{ rows: InwardSlipLot[]; total: number }> {
+  ): Promise<{ rows: InwardSlipLotEnriched[]; total: number }> {
     let where = ` WHERE 1=1`;
     const params: unknown[] = [];
     let paramCount = 1;
@@ -41,6 +68,7 @@ export class InwardSlipLotDAO {
       FROM inward_slip_lots isl
       LEFT JOIN rice_codes rc ON rc.rice_code_id = isl.rice_code_id
       LEFT JOIN godowns g ON g.id = isl.godown_id
+      ${LOT_ISP_JOIN}
     `;
 
     const searchClause = buildNormalizedSearchClause(
@@ -57,6 +85,9 @@ export class InwardSlipLotDAO {
         'isl.amount',
         'rc.rice_code_name',
         'g.name',
+        'isp.slip_number',
+        'isp.party_name',
+        'k_isp.kaanta_id',
       ],
       search,
       paramCount
@@ -73,10 +104,8 @@ export class InwardSlipLotDAO {
 
     const limit = pagination?.limit ?? 50;
     const offset = pagination?.offset ?? 0;
-    const result = await db.query<InwardSlipLot>(
-      `SELECT isl.id, isl.sauda_id, isl.godown_id, isl.serial_number, isl.lot_number, isl.rice_category, isl.rice_code_id, isl.rice_type, isl.rice_length_id,
-              isl.no_of_bags, isl.bag_weight, isl.total_weight, isl.bill_weight, isl.received_weight, isl.rate, isl.amount,
-              isl.inward_slip_pass_created_at, isl.created_at, isl.updated_at, isl.created_by, isl.updated_by
+    const result = await db.query<InwardSlipLotEnriched>(
+      `SELECT ${LOT_SELECT_ENRICHED}
        ${from}
        ${where}
        ORDER BY isl.serial_number ASC, isl.lot_number ASC
@@ -102,13 +131,14 @@ export class InwardSlipLotDAO {
     return result.rows;
   }
 
-  async findById(id: string): Promise<InwardSlipLot | null> {
+  async findById(id: string): Promise<InwardSlipLotEnriched | null> {
     const query = `
-      SELECT ${LOT_COLUMNS}
-      FROM inward_slip_lots
-      WHERE id = $1
+      SELECT ${LOT_SELECT_ENRICHED}
+      FROM inward_slip_lots isl
+      ${LOT_ISP_JOIN}
+      WHERE isl.id = $1
     `;
-    const result = await db.query<InwardSlipLot>(query, [id]);
+    const result = await db.query<InwardSlipLotEnriched>(query, [id]);
     return result.rows[0] || null;
   }
 
@@ -185,7 +215,7 @@ export class InwardSlipLotDAO {
     return createdLots;
   }
 
-  async update(id: string, inwardSlipLotData: UpdateInwardSlipLotDTO): Promise<InwardSlipLot | null> {
+  async update(id: string, inwardSlipLotData: UpdateInwardSlipLotDTO): Promise<InwardSlipLotEnriched | null> {
     const fields: string[] = [];
     const values: unknown[] = [];
     let paramCount = 1;
@@ -243,7 +273,7 @@ export class InwardSlipLotDAO {
         return null;
       }
       logger.info('Inward slip lot updated', { id });
-      return result.rows[0];
+      return this.findById(id);
     } catch (error) {
       logger.error('Error updating inward slip lot', { error, id });
       throw error;

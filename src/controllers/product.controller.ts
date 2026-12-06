@@ -9,6 +9,7 @@ import {
   validate,
   uuidSchema,
   setProductRatesSchema,
+  productRateHoldingCapacityParamSchema,
   productRateHistoryQuerySchema,
   updateProductRateHistorySchema,
   productSuggestQuerySchema,
@@ -520,6 +521,44 @@ export class ProductController {
       );
       const data: ProductRateResponse[] = updated.map(toRateResponse);
       return ResponseHandler.success(res, data, 'Rates updated successfully');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * DELETE rates/:holding_capacity — remove current suggested rate for one bag size.
+   * Works for orphan rows (e.g. inactive packaging or legacy capacities). History is kept.
+   */
+  async deleteRate(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
+    try {
+      const id = validate<string>(uuidSchema, req.params.id);
+      const holdingCapacity = validate<number>(
+        productRateHoldingCapacityParamSchema,
+        Number(req.params.holding_capacity)
+      );
+
+      const product = await productDAO.findById(id);
+      if (!product) {
+        throw new NotFoundError('Product not found');
+      }
+
+      const deleted = await productRateDAO.deleteByProductAndHoldingCapacity(id, holdingCapacity);
+      if (!deleted) {
+        throw new NotFoundError(
+          `No rate set for this product at ${holdingCapacity} kg holding capacity`
+        );
+      }
+
+      const remaining = await productRateDAO.findByProductId(id);
+      return ResponseHandler.success(
+        res,
+        {
+          deleted: toRateResponse(deleted),
+          rates: remaining.map(toRateResponse),
+        },
+        'Rate removed successfully'
+      );
     } catch (error) {
       next(error);
     }

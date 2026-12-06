@@ -21,17 +21,29 @@ const ZERO_INSERT_MAX_ATTEMPTS = 3;
 export const COUPON_BATCH_LOCKED_MESSAGE =
   'This coupon batch is locked. Only viewing is allowed.';
 
-export type MarkBatchAllottedSelection =
+export type MarkBatchCouponSelection =
   | { mode?: undefined }
   | { mode: 'next_available'; count: number }
   | { mode: 'serial_range'; from_serial: string; to_serial: string };
 
-export type MarkBatchAllottedResult = {
+/** @deprecated Use MarkBatchCouponSelection */
+export type MarkBatchAllottedSelection = MarkBatchCouponSelection;
+
+export type MarkBatchCouponSelectionResult = {
   updated: number;
   from_serial: string | null;
   to_serial: string | null;
   from_sequence: number | null;
   to_sequence: number | null;
+};
+
+/** @deprecated Use MarkBatchCouponSelectionResult */
+export type MarkBatchAllottedResult = MarkBatchCouponSelectionResult;
+
+type BatchCouponRow = {
+  batch_sequence: number;
+  serial_number: string;
+  [key: string]: unknown;
 };
 
 export class CouponBatchService {
@@ -284,59 +296,89 @@ export class CouponBatchService {
     });
   }
 
+  private buildBatchSelectionResult(rows: BatchCouponRow[]): MarkBatchCouponSelectionResult {
+    const first = rows[0];
+    const last = rows[rows.length - 1];
+    return {
+      updated: rows.length,
+      from_serial: first.serial_number ?? null,
+      to_serial: last.serial_number ?? null,
+      from_sequence: first.batch_sequence ?? null,
+      to_sequence: last.batch_sequence ?? null,
+    };
+  }
+
+  private async selectBatchCouponsForUpdate(
+    client: PoolClient,
+    batchId: string,
+    batch: CouponBatch,
+    statusSql: string,
+    selection: MarkBatchCouponSelection
+  ): Promise<BatchCouponRow[]> {
+    let result: { rows: BatchCouponRow[] };
+
+    if (!selection.mode) {
+      result = await client.query(
+        `SELECT * FROM coupons
+         WHERE coupon_batch_id = $1 AND ${statusSql}
+         ORDER BY batch_sequence ASC
+         FOR UPDATE`,
+        [batchId]
+      );
+    } else if (selection.mode === 'next_available') {
+      result = await client.query(
+        `SELECT * FROM coupons
+         WHERE coupon_batch_id = $1 AND ${statusSql}
+         ORDER BY batch_sequence ASC
+         LIMIT $2
+         FOR UPDATE`,
+        [batchId, selection.count]
+      );
+    } else {
+      const fromSeq = parseCouponSerialSequence(selection.from_serial, batch.batch_code);
+      const toSeq = parseCouponSerialSequence(selection.to_serial, batch.batch_code);
+      if (fromSeq == null || toSeq == null) {
+        throw new ValidationError(
+          `Serial numbers must belong to this batch (${batch.batch_code}-NNNNNN)`
+        );
+      }
+      if (fromSeq > toSeq) {
+        throw new ValidationError('from_serial must be less than or equal to to_serial');
+      }
+
+      result = await client.query(
+        `SELECT * FROM coupons
+         WHERE coupon_batch_id = $1
+           AND ${statusSql}
+           AND batch_sequence BETWEEN $2 AND $3
+         ORDER BY batch_sequence ASC
+         FOR UPDATE`,
+        [batchId, fromSeq, toSeq]
+      );
+    }
+
+    return result.rows;
+  }
+
   async markBatchAllotted(
     batchId: string,
     userId?: string,
-    selection: MarkBatchAllottedSelection = {}
-  ): Promise<MarkBatchAllottedResult> {
+    selection: MarkBatchCouponSelection = {}
+  ): Promise<MarkBatchCouponSelectionResult> {
     return db.transaction(async (client) => {
       const batch = await this.batchDAO.findById(batchId, client);
       if (!batch) throw new NotFoundError('Coupon batch not found');
       this.assertBatchNotLocked(batch);
 
-      let result: { rows: Array<{ batch_sequence: number; serial_number: string; [key: string]: unknown }> };
+      const rows = await this.selectBatchCouponsForUpdate(
+        client,
+        batchId,
+        batch,
+        `status = 'printed'`,
+        selection
+      );
 
-      if (!selection.mode) {
-        result = await client.query(
-          `SELECT * FROM coupons
-           WHERE coupon_batch_id = $1 AND status = 'printed'
-           ORDER BY batch_sequence ASC
-           FOR UPDATE`,
-          [batchId]
-        );
-      } else if (selection.mode === 'next_available') {
-        result = await client.query(
-          `SELECT * FROM coupons
-           WHERE coupon_batch_id = $1 AND status = 'printed'
-           ORDER BY batch_sequence ASC
-           LIMIT $2
-           FOR UPDATE`,
-          [batchId, selection.count]
-        );
-      } else {
-        const fromSeq = parseCouponSerialSequence(selection.from_serial, batch.batch_code);
-        const toSeq = parseCouponSerialSequence(selection.to_serial, batch.batch_code);
-        if (fromSeq == null || toSeq == null) {
-          throw new ValidationError(
-            `Serial numbers must belong to this batch (${batch.batch_code}-NNNNNN)`
-          );
-        }
-        if (fromSeq > toSeq) {
-          throw new ValidationError('from_serial must be less than or equal to to_serial');
-        }
-
-        result = await client.query(
-          `SELECT * FROM coupons
-           WHERE coupon_batch_id = $1
-             AND status = 'printed'
-             AND batch_sequence BETWEEN $2 AND $3
-           ORDER BY batch_sequence ASC
-           FOR UPDATE`,
-          [batchId, fromSeq, toSeq]
-        );
-      }
-
-      if (result.rows.length === 0) {
+      if (rows.length === 0) {
         throw new BadRequestError(
           selection.mode
             ? 'No printed coupons matched the selection to allot'
@@ -344,7 +386,7 @@ export class CouponBatchService {
         );
       }
 
-      for (const coupon of result.rows) {
+      for (const coupon of rows) {
         await this.stateMachine.transition(
           coupon as any,
           'allotted',
@@ -353,15 +395,92 @@ export class CouponBatchService {
         );
       }
 
-      const first = result.rows[0];
-      const last = result.rows[result.rows.length - 1];
-      return {
-        updated: result.rows.length,
-        from_serial: first.serial_number ?? null,
-        to_serial: last.serial_number ?? null,
-        from_sequence: first.batch_sequence ?? null,
-        to_sequence: last.batch_sequence ?? null,
-      };
+      return this.buildBatchSelectionResult(rows);
+    });
+  }
+
+  /**
+   * Void a subset of coupons in a batch (by count or serial range).
+   * Full-batch void remains `voidBatch` / voidCouponBatch.
+   */
+  async markBatchVoid(
+    batchId: string,
+    userId?: string,
+    selection: MarkBatchCouponSelection = {}
+  ): Promise<MarkBatchCouponSelectionResult> {
+    const voidableStatusSql = `status NOT IN ('redeemed', 'void', 'expired')`;
+
+    return db.transaction(async (client) => {
+      const batch = await this.batchDAO.findById(batchId, client);
+      if (!batch) throw new NotFoundError('Coupon batch not found');
+      this.assertBatchNotLocked(batch);
+
+      const rows = await this.selectBatchCouponsForUpdate(
+        client,
+        batchId,
+        batch,
+        voidableStatusSql,
+        selection
+      );
+
+      if (rows.length === 0) {
+        throw new BadRequestError(
+          selection.mode
+            ? 'No voidable coupons matched the selection'
+            : 'No voidable coupons in this batch'
+        );
+      }
+
+      for (const coupon of rows) {
+        await this.stateMachine.transition(
+          coupon as any,
+          'void',
+          { changedBy: userId, reason: 'batch partial void' },
+          client
+        );
+      }
+
+      return this.buildBatchSelectionResult(rows);
+    });
+  }
+
+  /** Bulk restore void coupons back to printed (same serial selection as markBatchAllotted). */
+  async markBatchRestorePrinted(
+    batchId: string,
+    userId?: string,
+    selection: MarkBatchCouponSelection = {}
+  ): Promise<MarkBatchCouponSelectionResult> {
+    return db.transaction(async (client) => {
+      const batch = await this.batchDAO.findById(batchId, client);
+      if (!batch) throw new NotFoundError('Coupon batch not found');
+      this.assertBatchNotLocked(batch);
+
+      const rows = await this.selectBatchCouponsForUpdate(
+        client,
+        batchId,
+        batch,
+        `status = 'void'`,
+        selection
+      );
+
+      if (rows.length === 0) {
+        throw new BadRequestError(
+          selection.mode
+            ? 'No void coupons matched the selection to restore'
+            : 'No void coupons available to restore to printed'
+        );
+      }
+
+      for (const coupon of rows) {
+        await this.stateMachine.transition(
+          coupon as any,
+          'printed',
+          { changedBy: userId, reason: 'batch restore void to printed' },
+          client
+        );
+      }
+
+      return this.buildBatchSelectionResult(rows);
     });
   }
 

@@ -15,11 +15,12 @@ export const BASMATI_VARIANT_VALUES = [
   'golden_sella',
 ] as const;
 
-export const NON_BASMATI_VARIANT_VALUES = ['non_basmati', 'parboiled', 'raw'] as const;
+/** Non-basmati uses the same processing grades as basmati (UI parity). */
+export const NON_BASMATI_VARIANT_VALUES = BASMATI_VARIANT_VALUES;
 
 export type BasmatiVariant = (typeof BASMATI_VARIANT_VALUES)[number];
-export type NonBasmatiVariant = (typeof NON_BASMATI_VARIANT_VALUES)[number];
-export type RiceVariant = BasmatiVariant | NonBasmatiVariant;
+export type NonBasmatiVariant = BasmatiVariant;
+export type RiceVariant = BasmatiVariant;
 
 export const BASMATI_VARIANT_OPTIONS = [
   { value: 'raw_basmati' as const, label: 'Raw Basmati' },
@@ -28,11 +29,7 @@ export const BASMATI_VARIANT_OPTIONS = [
   { value: 'golden_sella' as const, label: 'Golden Sella (Parboiled)' },
 ];
 
-export const NON_BASMATI_VARIANT_OPTIONS = [
-  { value: 'non_basmati' as const, label: 'Non Basmati' },
-  { value: 'parboiled' as const, label: 'Parboiled' },
-  { value: 'raw' as const, label: 'Raw' },
-];
+export const NON_BASMATI_VARIANT_OPTIONS = BASMATI_VARIANT_OPTIONS;
 
 export function variantsForCategory(category: RiceCategory): readonly RiceVariant[] {
   return category === 'basmati' ? BASMATI_VARIANT_VALUES : NON_BASMATI_VARIANT_VALUES;
@@ -63,9 +60,11 @@ export function normalizeLegacyRiceTypeToVariant(riceType: string, category: Ric
     }
     return 'raw_basmati';
   }
-  if (riceType === 'basmati') return 'non_basmati';
-  if ((NON_BASMATI_VARIANT_VALUES as readonly string[]).includes(riceType)) {
-    return riceType as NonBasmatiVariant;
+  if (riceType === 'non_basmati' || riceType === 'raw') return 'raw_basmati';
+  if (riceType === 'parboiled') return 'white_sella';
+  if (riceType === 'basmati') return 'raw_basmati';
+  if ((BASMATI_VARIANT_VALUES as readonly string[]).includes(riceType)) {
+    return riceType as BasmatiVariant;
   }
-  return 'non_basmati';
+  return 'raw_basmati';
 }
