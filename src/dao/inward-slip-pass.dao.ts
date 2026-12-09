@@ -15,7 +15,8 @@ export class InwardSlipPassDAO {
       isp.party_gst_number, isp.party_pan_number, isp.transporter_id, isp.transportation_cost, isp.status,
       isp.other_bills,
       isp.bill_pdf_url, isp.bill_number, isp.bill_date, isp.bilti_image_url, isp.bilti_pdf_url, isp.eway_bill_number, isp.eway_bill_url,
-      isp.notes, isp.created_at, isp.updated_at, isp.created_by, isp.updated_by
+      isp.notes, isp.purchase_bill_needs_review, isp.purchase_bill_analysis,
+      isp.created_at, isp.updated_at, isp.created_by, isp.updated_by
     `;
     let where = ` WHERE 1=1`;
     const params: any[] = [];
@@ -73,10 +74,7 @@ export class InwardSlipPassDAO {
     );
     // Parse JSONB other_bills to array
     return {
-      rows: result.rows.map((row) => ({
-        ...row,
-        other_bills: row.other_bills ? JSON.parse(JSON.stringify(row.other_bills)) : [],
-      })),
+      rows: result.rows.map((row) => this.mapRow(row)),
       total,
     };
   }
@@ -87,7 +85,8 @@ export class InwardSlipPassDAO {
              isp.party_gst_number, isp.party_pan_number, isp.transporter_id, isp.transportation_cost, isp.status, 
              isp.other_bills,
              isp.bill_pdf_url, isp.bill_number, isp.bill_date, isp.bilti_image_url, isp.bilti_pdf_url, isp.eway_bill_number, isp.eway_bill_url,
-             isp.notes, isp.created_at, isp.updated_at, isp.created_by, isp.updated_by
+             isp.notes, isp.purchase_bill_needs_review, isp.purchase_bill_analysis,
+             isp.created_at, isp.updated_at, isp.created_by, isp.updated_by
       FROM inward_slip_passes isp
       WHERE isp.id = $1
     `;
@@ -95,11 +94,22 @@ export class InwardSlipPassDAO {
     if (result.rows.length === 0) {
       return null;
     }
-    const row = result.rows[0];
-    // Parse JSONB other_bills to array
+    return this.mapRow(result.rows[0]);
+  }
+
+  private mapRow(row: Record<string, unknown>): InwardSlipPass {
     return {
-      ...row,
-      other_bills: row.other_bills ? JSON.parse(JSON.stringify(row.other_bills)) : []
+      ...(row as unknown as InwardSlipPass),
+      other_bills: row.other_bills ? JSON.parse(JSON.stringify(row.other_bills)) : [],
+      purchase_bill_analysis: row.purchase_bill_analysis
+        ? (JSON.parse(JSON.stringify(row.purchase_bill_analysis)) as InwardSlipPass['purchase_bill_analysis'])
+        : null,
+      purchase_bill_needs_review:
+        row.purchase_bill_needs_review === true
+          ? true
+          : row.purchase_bill_needs_review === false
+            ? false
+            : null,
     };
   }
 
@@ -239,6 +249,18 @@ export class InwardSlipPassDAO {
     if (inwardSlipPassData.notes !== undefined) {
       fields.push(`notes = $${paramCount++}`);
       values.push(inwardSlipPassData.notes || null);
+    }
+    if (inwardSlipPassData.purchase_bill_needs_review !== undefined) {
+      fields.push(`purchase_bill_needs_review = $${paramCount++}`);
+      values.push(inwardSlipPassData.purchase_bill_needs_review);
+    }
+    if (inwardSlipPassData.purchase_bill_analysis !== undefined) {
+      fields.push(`purchase_bill_analysis = $${paramCount++}::jsonb`);
+      values.push(
+        inwardSlipPassData.purchase_bill_analysis
+          ? JSON.stringify(inwardSlipPassData.purchase_bill_analysis)
+          : null
+      );
     }
     if (inwardSlipPassData.updated_by !== undefined) {
       fields.push(`updated_by = $${paramCount++}`);

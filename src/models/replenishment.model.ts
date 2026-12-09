@@ -20,6 +20,8 @@ export interface TruckSizeConfigInput {
 }
 
 export interface ReplenishmentStockRow {
+  brand_id: string | null;
+  brand_name: string | null;
   product_id: string;
   product_name: string;
   packaging_id: string;
@@ -27,6 +29,17 @@ export interface ReplenishmentStockRow {
   packet_type: string | null;
   fgi_kg: number;
   fgi_packets: number;
+  stock_since: Date;
+  /** Kg per bag from latest inbound godown_transfer for this SKU at godown; null if none */
+  transfer_bag_per_wt_kg: number | null;
+}
+
+export type ReplenishmentBagPerWtSource = 'godown_transfer' | 'packaging' | 'inventory_average';
+
+export interface ReplenishmentStockBrandOption {
+  brand_id: string;
+  brand_name: string;
+  sku_count: number;
 }
 
 export interface ReplenishmentDraftAllocation {

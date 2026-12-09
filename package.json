@@ -10,6 +10,7 @@
     "watch": "tsc --watch",
     "dev:watch": "nodemon --exec ts-node src/bin/init.ts",
     "migrate": "ts-node src/database/migrations/run-migrations.ts",
+    "sync:prod-mirror": "./scripts/sync-local-from-prod.sh",
     "create-admin": "ts-node src/scripts/create-admin.ts",
     "reset-admin-password": "ts-node src/scripts/reset-admin-password.ts",
     "clear-purchase-module-data": "ts-node src/scripts/clear-purchase-module-data.ts",
@@ -54,7 +55,8 @@
     "pg": "^8.11.3",
     "ua-parser-js": "^2.0.6",
     "uuid": "^9.0.1",
-    "winston": "^3.11.0"
+    "winston": "^3.11.0",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@types/bcrypt": "^5.0.2",

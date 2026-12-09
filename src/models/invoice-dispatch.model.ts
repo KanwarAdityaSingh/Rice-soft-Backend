@@ -3,6 +3,7 @@ import type {
   DispatchHandlingChargeInput,
   OtherTransportCharge,
 } from './invoice-dispatch-handling-charge.model';
+import type { ReceivingDocAnalysisSnapshot } from './receiving-doc-analysis.model';
 
 export type InvoiceDispatchStatus = 'draft' | 'confirmed' | 'cancelled';
 
@@ -63,6 +64,8 @@ export interface InvoiceDispatch {
   lr_pdf_url: string | null;
   receiving_doc_image_url: string | null;
   receiving_doc_pdf_url: string | null;
+  receiving_doc_match_score: number | null;
+  receiving_doc_analysis: ReceivingDocAnalysisSnapshot | null;
   /**
    * True only for invoices created after the distance document policy.
    * Historical bills stay false and never block the next invoice.
@@ -99,6 +102,8 @@ export interface UpdateInvoiceDispatchDTO {
   lr_pdf_url?: string | null;
   receiving_doc_image_url?: string | null;
   receiving_doc_pdf_url?: string | null;
+  receiving_doc_match_score?: number | null;
+  receiving_doc_analysis?: ReceivingDocAnalysisSnapshot | null;
   cancel_reason?: string | null;
   updated_by?: string;
 }

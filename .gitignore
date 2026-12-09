@@ -37,6 +37,10 @@ Thumbs.db
 coverage/
 .nyc_output/
 
+# Local prod mirror artifacts
+.local-prod-sync.dump
+lot_sync_analysis.json
+
 # Temporary files
 tmp/
 temp/

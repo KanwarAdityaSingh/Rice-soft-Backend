@@ -11,8 +11,19 @@ import {
   validate,
   createInwardSlipPassSchema,
   updateInwardSlipPassSchema,
+  extractPurchaseBillSchema,
+  extractBiltiSchema,
   uuidSchema,
 } from '../utils/validators';
+import {
+  purchaseBillExtractionService,
+  buildPurchaseBillPrefill,
+} from '../services/purchase-bill-extraction.service';
+import { purchaseBillVerificationService } from '../services/purchase-bill-verification.service';
+import { lrExtractionService } from '../services/lr-extraction.service';
+import { biltiVerificationService } from '../services/bilti-verification.service';
+import { purchaseBillExtractBodyFromRequest } from '../utils/purchase-bill-request';
+import { logger } from '../utils/logger';
 import {
   NotFoundError,
   ValidationError,
@@ -25,6 +36,110 @@ import { uploadToS3, validateFileSize, validateFileType } from '../utils/s3-uplo
 import { appConfig } from '../config/app.config';
 import { godownService } from '../services/godown.service';
 import { inwardSlipPassService } from '../services/inward-slip-pass.service';
+import { buildInwardSlipPassResponse } from '../utils/inward-slip-pass-response';
+
+const DOCUMENT_VISION_IMAGE_MIME_TYPES = [
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/gif',
+];
+
+async function attemptPurchaseBillExtractionOnUpload(
+  file: Express.Multer.File,
+  context: {
+    inward_slip_pass_id: string;
+    party_name?: string;
+    vehicle_id?: string | null;
+    transporter_id?: string | null;
+    sauda_ids?: string[];
+  }
+) {
+  if (!appConfig.openai.purchaseBillExtractionEnabled) {
+    return null;
+  }
+  if (!DOCUMENT_VISION_IMAGE_MIME_TYPES.includes(file.mimetype)) {
+    return null;
+  }
+  try {
+    const extraction = await purchaseBillExtractionService.extractPurchaseBillFromImage(
+      file.buffer,
+      file.mimetype
+    );
+    const verification = await purchaseBillVerificationService.verifyPurchaseBillExtraction(
+      extraction,
+      {
+        inward_slip_pass_id: context.inward_slip_pass_id,
+        party_name: context.party_name,
+        vehicle_id: context.vehicle_id ?? undefined,
+        transporter_id: context.transporter_id ?? undefined,
+        sauda_ids: context.sauda_ids,
+      }
+    );
+    return {
+      prefill: buildPurchaseBillPrefill(extraction),
+      extraction,
+      verification,
+      needs_review: verification.needs_review,
+    };
+  } catch (error) {
+    logger.warn('Purchase bill extraction on upload failed; continuing without it', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
+}
+
+async function attemptBiltiExtractionOnUpload(
+  file: Express.Multer.File,
+  context: {
+    inward_slip_pass_id: string;
+    party_name?: string;
+    vehicle_id?: string | null;
+  }
+) {
+  if (!appConfig.openai.lrExtractionEnabled) {
+    return null;
+  }
+  if (!DOCUMENT_VISION_IMAGE_MIME_TYPES.includes(file.mimetype)) {
+    return null;
+  }
+  try {
+    const extraction = await lrExtractionService.extractLrDetailsFromImage(
+      file.buffer,
+      file.mimetype
+    );
+    const verification = await biltiVerificationService.verifyBiltiExtraction(extraction, {
+      inward_slip_pass_id: context.inward_slip_pass_id,
+      party_name: context.party_name,
+      vehicle_id: context.vehicle_id ?? undefined,
+    });
+    return {
+      extraction,
+      verification,
+      needs_review: verification.needs_review,
+    };
+  } catch (error) {
+    logger.warn('Bilti extraction on upload failed; continuing without it', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
+}
+
+function biltiContextFromExtractBody(
+  body: ReturnType<typeof purchaseBillExtractBodyFromRequest>
+): {
+  inward_slip_pass_id?: string;
+  party_name?: string;
+  vehicle_id?: string;
+} {
+  return {
+    inward_slip_pass_id: body.inward_slip_pass_id,
+    party_name: body.party_name,
+    vehicle_id: body.vehicle_id,
+  };
+}
 
 export class InwardSlipPassController {
   async getAll(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
@@ -45,34 +160,9 @@ export class InwardSlipPassController {
         rows.map((pass) => pass.id)
       );
 
-      const items: InwardSlipPassResponse[] = rows.map((pass) => ({
-        id: pass.id,
-        godown_id: pass.godown_id,
-        sauda_ids: saudaIdsByPass.get(pass.id) ?? [],
-        slip_number: pass.slip_number,
-        date: pass.date.toISOString().split('T')[0],
-        vehicle_id: pass.vehicle_id,
-        party_name: pass.party_name,
-        party_address: pass.party_address,
-        party_gst_number: pass.party_gst_number,
-        party_pan_number: pass.party_pan_number,
-        transporter_id: pass.transporter_id,
-        transportation_cost: pass.transportation_cost
-          ? parseFloat(pass.transportation_cost.toString())
-          : null,
-        status: pass.status,
-        other_bills: pass.other_bills,
-        bill_pdf_url: pass.bill_pdf_url,
-        bill_number: pass.bill_number,
-        bill_date: pass.bill_date ? pass.bill_date.toISOString().split('T')[0] : null,
-        bilti_image_url: pass.bilti_image_url,
-        bilti_pdf_url: pass.bilti_pdf_url,
-        eway_bill_number: pass.eway_bill_number,
-        eway_bill_url: pass.eway_bill_url,
-        notes: pass.notes,
-        created_at: pass.created_at.toISOString(),
-        updated_at: pass.updated_at.toISOString(),
-      }));
+      const items: InwardSlipPassResponse[] = rows.map((pass) =>
+        buildInwardSlipPassResponse(pass, saudaIdsByPass.get(pass.id) ?? [])
+      );
 
       return ResponseHandler.success(res, toPaginatedResult(items, total, page, limit));
     } catch (error) {
@@ -91,34 +181,10 @@ export class InwardSlipPassController {
 
       const saudaIds = await inwardSlipPassSaudaDAO.getLinkedSaudaIds(id);
 
-      const response: InwardSlipPassResponse = {
-        id: inwardSlipPass.id,
-        godown_id: inwardSlipPass.godown_id,
-        sauda_ids: saudaIds,
-        slip_number: inwardSlipPass.slip_number,
-        date: inwardSlipPass.date.toISOString().split('T')[0],
-        vehicle_id: inwardSlipPass.vehicle_id,
-        party_name: inwardSlipPass.party_name,
-        party_address: inwardSlipPass.party_address,
-        party_gst_number: inwardSlipPass.party_gst_number,
-        party_pan_number: inwardSlipPass.party_pan_number,
-        transporter_id: inwardSlipPass.transporter_id,
-        transportation_cost: inwardSlipPass.transportation_cost ? parseFloat(inwardSlipPass.transportation_cost.toString()) : null,
-        status: inwardSlipPass.status,
-        other_bills: inwardSlipPass.other_bills,
-        bill_pdf_url: inwardSlipPass.bill_pdf_url,
-        bill_number: inwardSlipPass.bill_number,
-        bill_date: inwardSlipPass.bill_date ? inwardSlipPass.bill_date.toISOString().split('T')[0] : null,
-        bilti_image_url: inwardSlipPass.bilti_image_url,
-        bilti_pdf_url: inwardSlipPass.bilti_pdf_url,
-        eway_bill_number: inwardSlipPass.eway_bill_number,
-        eway_bill_url: inwardSlipPass.eway_bill_url,
-        notes: inwardSlipPass.notes,
-        created_at: inwardSlipPass.created_at.toISOString(),
-        updated_at: inwardSlipPass.updated_at.toISOString(),
-      };
-
-      return ResponseHandler.success(res, response);
+      return ResponseHandler.success(
+        res,
+        buildInwardSlipPassResponse(inwardSlipPass, saudaIds)
+      );
     } catch (error) {
       next(error);
     }
@@ -190,34 +256,11 @@ export class InwardSlipPassController {
 
       const linkedSaudaIds = await inwardSlipPassSaudaDAO.getLinkedSaudaIds(inwardSlipPass.id);
 
-      const response: InwardSlipPassResponse = {
-        id: inwardSlipPass.id,
-        godown_id: inwardSlipPass.godown_id,
-        sauda_ids: linkedSaudaIds,
-        slip_number: inwardSlipPass.slip_number,
-        date: inwardSlipPass.date.toISOString().split('T')[0],
-        vehicle_id: inwardSlipPass.vehicle_id,
-        party_name: inwardSlipPass.party_name,
-        party_address: inwardSlipPass.party_address,
-        party_gst_number: inwardSlipPass.party_gst_number,
-        party_pan_number: inwardSlipPass.party_pan_number,
-        transporter_id: inwardSlipPass.transporter_id,
-        transportation_cost: inwardSlipPass.transportation_cost ? parseFloat(inwardSlipPass.transportation_cost.toString()) : null,
-        status: inwardSlipPass.status,
-        other_bills: inwardSlipPass.other_bills,
-        bill_pdf_url: inwardSlipPass.bill_pdf_url,
-        bill_number: inwardSlipPass.bill_number,
-        bill_date: inwardSlipPass.bill_date ? inwardSlipPass.bill_date.toISOString().split('T')[0] : null,
-        bilti_image_url: inwardSlipPass.bilti_image_url,
-        bilti_pdf_url: inwardSlipPass.bilti_pdf_url,
-        eway_bill_number: inwardSlipPass.eway_bill_number,
-        eway_bill_url: inwardSlipPass.eway_bill_url,
-        notes: inwardSlipPass.notes,
-        created_at: inwardSlipPass.created_at.toISOString(),
-        updated_at: inwardSlipPass.updated_at.toISOString(),
-      };
-
-      return ResponseHandler.created(res, response, 'Inward slip pass created successfully');
+      return ResponseHandler.created(
+        res,
+        buildInwardSlipPassResponse(inwardSlipPass, linkedSaudaIds),
+        'Inward slip pass created successfully'
+      );
     } catch (error) {
       next(error);
     }
@@ -300,34 +343,11 @@ export class InwardSlipPassController {
 
       const linkedSaudaIds = await inwardSlipPassSaudaDAO.getLinkedSaudaIds(id);
 
-      const response: InwardSlipPassResponse = {
-        id: inwardSlipPass.id,
-        godown_id: inwardSlipPass.godown_id,
-        sauda_ids: linkedSaudaIds,
-        slip_number: inwardSlipPass.slip_number,
-        date: inwardSlipPass.date.toISOString().split('T')[0],
-        vehicle_id: inwardSlipPass.vehicle_id,
-        party_name: inwardSlipPass.party_name,
-        party_address: inwardSlipPass.party_address,
-        party_gst_number: inwardSlipPass.party_gst_number,
-        party_pan_number: inwardSlipPass.party_pan_number,
-        transporter_id: inwardSlipPass.transporter_id,
-        transportation_cost: inwardSlipPass.transportation_cost ? parseFloat(inwardSlipPass.transportation_cost.toString()) : null,
-        status: inwardSlipPass.status,
-        other_bills: inwardSlipPass.other_bills,
-        bill_pdf_url: inwardSlipPass.bill_pdf_url,
-        bill_number: inwardSlipPass.bill_number,
-        bill_date: inwardSlipPass.bill_date ? inwardSlipPass.bill_date.toISOString().split('T')[0] : null,
-        bilti_image_url: inwardSlipPass.bilti_image_url,
-        bilti_pdf_url: inwardSlipPass.bilti_pdf_url,
-        eway_bill_number: inwardSlipPass.eway_bill_number,
-        eway_bill_url: inwardSlipPass.eway_bill_url,
-        notes: inwardSlipPass.notes,
-        created_at: inwardSlipPass.created_at.toISOString(),
-        updated_at: inwardSlipPass.updated_at.toISOString(),
-      };
-
-      return ResponseHandler.success(res, response, 'Inward slip pass updated successfully');
+      return ResponseHandler.success(
+        res,
+        buildInwardSlipPassResponse(inwardSlipPass, linkedSaudaIds),
+        'Inward slip pass updated successfully'
+      );
     } catch (error) {
       next(error);
     }
@@ -353,34 +373,11 @@ export class InwardSlipPassController {
 
       const saudaIds = await inwardSlipPassSaudaDAO.getLinkedSaudaIds(id);
 
-      const response: InwardSlipPassResponse = {
-        id: inwardSlipPass.id,
-        godown_id: inwardSlipPass.godown_id,
-        sauda_ids: saudaIds,
-        slip_number: inwardSlipPass.slip_number,
-        date: inwardSlipPass.date.toISOString().split('T')[0],
-        vehicle_id: inwardSlipPass.vehicle_id,
-        party_name: inwardSlipPass.party_name,
-        party_address: inwardSlipPass.party_address,
-        party_gst_number: inwardSlipPass.party_gst_number,
-        party_pan_number: inwardSlipPass.party_pan_number,
-        transporter_id: inwardSlipPass.transporter_id,
-        transportation_cost: inwardSlipPass.transportation_cost ? parseFloat(inwardSlipPass.transportation_cost.toString()) : null,
-        status: inwardSlipPass.status,
-        other_bills: inwardSlipPass.other_bills,
-        bill_pdf_url: inwardSlipPass.bill_pdf_url,
-        bill_number: inwardSlipPass.bill_number,
-        bill_date: inwardSlipPass.bill_date ? inwardSlipPass.bill_date.toISOString().split('T')[0] : null,
-        bilti_image_url: inwardSlipPass.bilti_image_url,
-        bilti_pdf_url: inwardSlipPass.bilti_pdf_url,
-        eway_bill_number: inwardSlipPass.eway_bill_number,
-        eway_bill_url: inwardSlipPass.eway_bill_url,
-        notes: inwardSlipPass.notes,
-        created_at: inwardSlipPass.created_at.toISOString(),
-        updated_at: inwardSlipPass.updated_at.toISOString(),
-      };
-
-      return ResponseHandler.success(res, response, 'Inward slip pass status updated successfully');
+      return ResponseHandler.success(
+        res,
+        buildInwardSlipPassResponse(inwardSlipPass, saudaIds),
+        'Inward slip pass status updated successfully'
+      );
     } catch (error) {
       next(error);
     }
@@ -497,6 +494,58 @@ export class InwardSlipPassController {
     }
   }
 
+  async extractPurchaseBill(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
+    try {
+      if (!req.file) {
+        throw new ValidationError('File is required');
+      }
+
+      validateFileSize(req.file.size, 10);
+      validateFileType(req.file.mimetype, DOCUMENT_VISION_IMAGE_MIME_TYPES);
+
+      const formContext = purchaseBillExtractBodyFromRequest(req);
+      validate(extractPurchaseBillSchema, formContext);
+
+      if (formContext.inward_slip_pass_id) {
+        const isp = await inwardSlipPassDAO.findById(formContext.inward_slip_pass_id);
+        if (!isp) {
+          throw new NotFoundError('Inward slip pass not found');
+        }
+      }
+
+      for (const saudaId of formContext.sauda_ids) {
+        validate<string>(uuidSchema, saudaId);
+        const sauda = await saudaDAO.findById(saudaId);
+        if (!sauda) {
+          throw new NotFoundError(`Sauda not found: ${saudaId}`);
+        }
+      }
+
+      const extraction = await purchaseBillExtractionService.extractPurchaseBillFromImage(
+        req.file.buffer,
+        req.file.mimetype
+      );
+
+      const verification = await purchaseBillVerificationService.verifyPurchaseBillExtraction(
+        extraction,
+        formContext
+      );
+
+      return ResponseHandler.success(
+        res,
+        {
+          prefill: buildPurchaseBillPrefill(extraction),
+          extraction,
+          verification,
+          needs_review: verification.needs_review,
+        },
+        'Purchase bill extracted successfully'
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async uploadPurchaseBill(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
     try {
       const id = validate<string>(uuidSchema, req.params.id);
@@ -507,6 +556,11 @@ export class InwardSlipPassController {
 
       validateFileSize(req.file.size, 10);
       validateFileType(req.file.mimetype, ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'application/pdf']);
+
+      const existingIsp = await inwardSlipPassDAO.findById(id);
+      if (!existingIsp) {
+        throw new NotFoundError('Inward slip pass not found');
+      }
 
       let uploadResult;
       try {
@@ -519,24 +573,44 @@ export class InwardSlipPassController {
         throw new InternalServerError('Failed to upload purchase bill. Please try again.');
       }
 
-      const isPdf = req.file.mimetype === 'application/pdf';
+      const linkedSaudaIds = await inwardSlipPassSaudaDAO.getLinkedSaudaIds(id);
+      const purchaseBillAnalysis = await attemptPurchaseBillExtractionOnUpload(req.file, {
+        inward_slip_pass_id: id,
+        party_name: existingIsp.party_name,
+        vehicle_id: existingIsp.vehicle_id,
+        transporter_id: existingIsp.transporter_id,
+        sauda_ids: linkedSaudaIds,
+      });
+
       const updateData: UpdateInwardSlipPassDTO = {
         updated_by: req.user?.userId,
+        bill_pdf_url: uploadResult.url,
       };
 
-      if (isPdf) {
-        updateData.bill_pdf_url = uploadResult.url;
-      } else {
-        // For images, storing in bill_pdf_url as well
-        updateData.bill_pdf_url = uploadResult.url;
+      // Manual multipart fields take precedence; otherwise persist OCR prefill on upload.
+      const bodyBillNumber =
+        typeof req.body.bill_number === 'string' ? req.body.bill_number.trim() : '';
+      const bodyBillDate =
+        typeof req.body.bill_date === 'string' ? req.body.bill_date.trim() : '';
+
+      if (bodyBillNumber) {
+        updateData.bill_number = bodyBillNumber;
+      } else if (purchaseBillAnalysis?.prefill.bill_number) {
+        updateData.bill_number = purchaseBillAnalysis.prefill.bill_number;
       }
 
-      // Extract bill_number and bill_date from request body (multipart/form-data)
-      if (req.body.bill_number) {
-        updateData.bill_number = req.body.bill_number;
+      if (bodyBillDate) {
+        updateData.bill_date = bodyBillDate;
+      } else if (purchaseBillAnalysis?.prefill.bill_date) {
+        updateData.bill_date = purchaseBillAnalysis.prefill.bill_date;
       }
-      if (req.body.bill_date) {
-        updateData.bill_date = req.body.bill_date;
+
+      if (purchaseBillAnalysis) {
+        updateData.purchase_bill_needs_review = purchaseBillAnalysis.needs_review;
+        updateData.purchase_bill_analysis = purchaseBillAnalysis;
+      } else if (!DOCUMENT_VISION_IMAGE_MIME_TYPES.includes(req.file.mimetype)) {
+        updateData.purchase_bill_needs_review = null;
+        updateData.purchase_bill_analysis = null;
       }
 
       let inwardSlipPass;
@@ -553,7 +627,55 @@ export class InwardSlipPassController {
         throw new InternalServerError('Failed to update inward slip pass with purchase bill. Please try again.');
       }
 
-      return ResponseHandler.success(res, { url: uploadResult.url }, 'Purchase bill uploaded successfully');
+      return ResponseHandler.success(
+        res,
+        {
+          url: uploadResult.url,
+          ...buildInwardSlipPassResponse(inwardSlipPass, linkedSaudaIds),
+        },
+        'Purchase bill uploaded successfully'
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async extractBilti(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
+    try {
+      if (!req.file) {
+        throw new ValidationError('File is required');
+      }
+
+      validateFileSize(req.file.size, 10);
+      validateFileType(req.file.mimetype, DOCUMENT_VISION_IMAGE_MIME_TYPES);
+
+      const formBody = purchaseBillExtractBodyFromRequest(req);
+      const context = biltiContextFromExtractBody(formBody);
+      validate(extractBiltiSchema, context);
+
+      if (context.inward_slip_pass_id) {
+        const isp = await inwardSlipPassDAO.findById(context.inward_slip_pass_id);
+        if (!isp) {
+          throw new NotFoundError('Inward slip pass not found');
+        }
+      }
+
+      const extraction = await lrExtractionService.extractLrDetailsFromImage(
+        req.file.buffer,
+        req.file.mimetype
+      );
+
+      const verification = await biltiVerificationService.verifyBiltiExtraction(extraction, context);
+
+      return ResponseHandler.success(
+        res,
+        {
+          extraction,
+          verification,
+          needs_review: verification.needs_review,
+        },
+        'Bilti extracted successfully'
+      );
     } catch (error) {
       next(error);
     }
@@ -570,6 +692,11 @@ export class InwardSlipPassController {
       validateFileSize(req.file.size, 10);
       validateFileType(req.file.mimetype, ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'application/pdf']);
 
+      const existingIsp = await inwardSlipPassDAO.findById(id);
+      if (!existingIsp) {
+        throw new NotFoundError('Inward slip pass not found');
+      }
+
       let uploadResult;
       try {
         uploadResult = await uploadToS3(
@@ -580,6 +707,12 @@ export class InwardSlipPassController {
       } catch (uploadError: any) {
         throw new InternalServerError('Failed to upload bilti. Please try again.');
       }
+
+      const biltiAnalysis = await attemptBiltiExtractionOnUpload(req.file, {
+        inward_slip_pass_id: id,
+        party_name: existingIsp.party_name,
+        vehicle_id: existingIsp.vehicle_id,
+      });
 
       const isPdf = req.file.mimetype === 'application/pdf';
       const updateData: UpdateInwardSlipPassDTO = {
@@ -606,7 +739,21 @@ export class InwardSlipPassController {
         throw new InternalServerError('Failed to update inward slip pass with bilti. Please try again.');
       }
 
-      return ResponseHandler.success(res, { url: uploadResult.url }, 'Bilti uploaded successfully');
+      return ResponseHandler.success(
+        res,
+        {
+          url: uploadResult.url,
+          ...(biltiAnalysis
+            ? {
+                extraction: biltiAnalysis.extraction,
+                verification: biltiAnalysis.verification,
+                needs_review: biltiAnalysis.needs_review,
+                bilti_analysis: biltiAnalysis,
+              }
+            : {}),
+        },
+        'Bilti uploaded successfully'
+      );
     } catch (error) {
       next(error);
     }

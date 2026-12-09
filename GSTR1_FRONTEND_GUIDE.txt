@@ -1,0 +1,89 @@
+GSTR-1 tab (backend) — preview + Excel export
+================================================
+
+Auth: admin only (Bearer token).
+
+1) Seller GSTIN picker
+----------------------
+GET /api/v1/gst-r1/seller-gstins
+
+Response data.gstins: string[]  (distinct godown gst_number values)
+
+2) Preview — four tables
+------------------------
+GET /api/v1/gst-r1/preview?gstin=06ABTFA0708R1ZX&month=2026-11
+
+Query:
+  gstin  — 15-char seller GSTIN (godown)
+  month  — calendar month YYYY-MM (dispatch_date in IST; fallback created_at date)
+
+Response data:
+  meta: {
+    gstin, calendarMonth, returnMonth, returnYearFy,
+    confirmedDispatchCount, documentCount
+  }
+  summaries: {
+    exemp: { title, rows: [{ description, nilRated, exempted, nonGst }] }  // 4 rows
+    hsnB2b: { title, columns, rows: [ HSN row objects ] }
+    hsnB2c: { title, columns, rows: [ ... ] }
+    docs: { title, rows: [{ natureOfDocument, srNoFrom, srNoTo, totalNumber, cancelled }] }
+  }
+  warnings: string[]
+
+HSN row fields: hsn, description, uqc, totalQuantity, totalValue, rate, taxableValue,
+  integratedTax, centralTax, stateUtTax, cess
+
+Amounts and quantities in exemp + HSN rows are strings with two decimals (e.g. "12124189.00").
+Display as-is or parse with parseFloat. Document counts (docs.totalNumber, cancelled) stay integers.
+
+Data source: confirmed Bill of Supply dispatches (invoice_dispatches + loadSalesDocumentContext).
+Not PDF OCR. Excludes godown transfers (to_godown_id). Drafts excluded from totals; docs includes
+confirmed + cancelled with internal_invoice_number.
+
+3) Drill-down (info button on summary sections)
+------------------------------------------------
+GET /api/v1/gst-r1/dispatch-details?gstin=...&month=YYYY-MM&section=...
+
+Query (same gstin + month as preview):
+  section (optional, default all): all | exemp | hsn_b2b | hsn_b2c | docs
+  exemp_bucket (optional, only when section=exemp):
+    inter_registered | intra_registered | inter_unregistered | intra_unregistered
+  hsn (optional, when section=hsn_b2b or hsn_b2c): e.g. 100630
+
+Response data:
+  meta: { gstin, calendarMonth, filter: { section, exemp_bucket, hsn }, totalMatching }
+  dispatches: [
+    {
+      invoice_dispatch_id, internal_invoice_number, dispatch_date, status,
+      sales_sauda_id, godown_name, party_name, buyer_gstin, seller_gstin,
+      supply_channel: "b2b" | "b2c" | null,
+      exemp_bucket, inter_state_supply,
+      invoice_value, exempt_value, taxable_value  (decimal strings),
+      counts_toward: { exemp, hsn_b2b, hsn_b2c, docs },
+      lines: [ { description, hsn, gstrHsn, uqc, quantity, totalValue, ... } ],
+      skip_reason  // null if included in totals; set if load failed or GSTIN mismatch
+    }
+  ]
+
+UI wiring:
+  - B2B HSN table (i): section=hsn_b2b&hsn=<row HSN>
+  - B2C HSN table (i): section=hsn_b2c&hsn=<row HSN>
+  - Exemp row (i): section=exemp&exemp_bucket=inter_registered (etc.)
+  - Docs (i): section=docs (includes cancelled; values null on cancelled rows)
+  Link each row to invoice dispatch detail: /sales/invoice-dispatches/:invoice_dispatch_id
+
+4) Export Excel
+---------------
+GET /api/v1/gst-r1/export?gstin=...&month=...
+
+Same query as preview. Returns application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+with Content-Disposition filename like 07ABTFA0708R1ZV_GSTR1_NOV-2026_09122026_123045.xlsx
+
+Sheets: exemp, hsn(b2b), hsn(b2c), docs — layout aligned to GST portal export template.
+
+UI flow
+-------
+1. Month picker + GSTIN dropdown (from seller-gstins).
+2. Call preview → render 4 sections from summaries.
+3. Show warnings list if non-empty.
+4. Export button → open/download export URL with same gstin & month.

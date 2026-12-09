@@ -1,0 +1,59 @@
+Receiving document = scanned/copy of the same Bill of Supply (BoS) issued for the dispatch.
+Backend OCRs the upload and compares it to loadSalesDocumentContext() for that invoice_dispatch_id.
+
+Run migration 233_invoice_dispatch_receiving_doc_analysis.sql.
+
+Env (defaults shown):
+  OPENAI_RECEIVING_DOC_EXTRACTION_ENABLED=true
+  OPENAI_RECEIVING_DOC_MODEL=gpt-4o
+  RECEIVING_DOC_MATCH_THRESHOLD=90
+
+1) Preview OCR (optional, before upload)
+----------------------------------------
+POST /api/v1/invoice-dispatches/:id/extract-receiving-doc
+  multipart field: file (jpeg/png/gif/pdf)
+
+Response data:
+  extraction, expected, verification, match_score, upload_allowed
+
+2) Upload (blocked if match < threshold)
+----------------------------------------
+POST /api/v1/invoice-dispatches/:id/upload-receiving-doc
+  multipart field: file
+
+Success data: url, receiving_doc_*_url, match_score, verification, analysis
+
+Failure (HTTP 400, success: false):
+  message explains match % vs minimum
+  data: { extraction, expected, verification, match_score }
+  — show field-level verification.fields in UI
+
+3) Info button on Receiving toggle (after upload)
+-------------------------------------------------
+GET /api/v1/invoice-dispatches/:id/receiving-doc-verification
+
+OR read from GET /api/v1/invoice-dispatches/:id:
+  receiving_doc_match_score
+  receiving_doc_verification  (summary: fields[], match_score, upload_allowed, …)
+  receiving_doc_analysis      (full snapshot: extraction + expected + verification)
+
+4) verification.fields[] (per-field checklist)
+------------------------------------------------
+Each item:
+  field, label, checked, matches, expected, extracted, similarity_score
+
+Seller name is NOT verified (godown master may be GSTIN-only; legal name is in expected.seller_name for reference only).
+
+GSTIN fields use exact 15-character match after OCR (no fuzzy tolerance). OCR uses a strict GSTIN-focused prompt plus dispatch-specific reference hints (seller/buyer GSTIN, bill no) to reduce misreads — re-upload if GSTIN still mismatches.
+
+Overall:
+  verification.match_score (0–100 average of checked fields)
+  verification.minimum_required_score (90)
+  verification.upload_allowed
+
+5) UI flow
+----------
+- User selects receiving tab → if receiving_doc_verification present, show ⓘ with summary.
+- On file pick: optional extract-receiving-doc for live preview; on upload call upload-receiving-doc.
+- If blocked, show mismatch table from data.verification.fields; do not save file.
+- Bilti / LR uploads unchanged (no BoS cross-check).

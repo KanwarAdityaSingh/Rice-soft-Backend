@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import { AppError } from '../utils/errors';
+import { AppError, ReceivingDocVerificationFailedError } from '../utils/errors';
 import { logger } from '../utils/logger';
 import { ResponseHandler } from '../utils/response';
 import { isDevelopment } from '../config/app.config';
@@ -10,6 +10,21 @@ export const errorHandler = (
   res: Response,
   _next: NextFunction
 ): Response => {
+  if (err instanceof ReceivingDocVerificationFailedError) {
+    logger.warn('Receiving document verification blocked upload', {
+      message: err.message,
+      path: req.path,
+    });
+    const reqWithSession = req as Request & { isSessionValid?: boolean };
+    return res.status(400).json({
+      success: false,
+      message: err.message,
+      data: err.payload,
+      timestamp: new Date().toISOString(),
+      isSessionValid: reqWithSession.isSessionValid !== undefined ? reqWithSession.isSessionValid : true,
+    });
+  }
+
   if (err instanceof AppError) {
     logger.error('Application error:', {
       message: err.message,

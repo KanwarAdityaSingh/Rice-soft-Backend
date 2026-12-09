@@ -13,6 +13,8 @@ Return ONLY valid JSON with this exact shape (use null for any field you cannot 
 {
   "lr_number": string | null,
   "lr_number_label_seen": string | null,
+  "consignor_name": string | null,
+  "consignee_name": string | null,
   "vehicle_number": string | null,
   "transporter_name": string | null
 }
@@ -28,10 +30,15 @@ NOT the e-way bill number, NOT a GSTIN/PAN). Look for these labels, in this prio
 lr_number_label_seen should be the exact label text you matched against (e.g. "G.R. No.", "No.",
 "barcode number"), so a human can double check. Use null if lr_number is null.
 
-vehicle_number: look for "Vehicle No", "Vehicle Number", "Truck No.", "गाड़ी नं", "ਟਰੱਕ ਨੰ".
+consignor_name: Consignor / sender / shipper name (who dispatched the goods) — often the rice mill / seller.
+  On Consignment Note forms: "Consignor's Name & Address" — extract NAME only (omit address text when possible).
+consignee_name: Consignee / receiver name — who receives at destination (often ADHRA or similar on your bills).
+  "Consignee's Name & Address" — extract NAME only.
+
+vehicle_number: look for "Vehicle No", "Vehicle Number", "Truck No.", "TRUCK NO.", "गाड़ी नं", "ਟਰੱਕ ਨੰ".
 Return uppercase, with spaces/dashes/slashes stripped where possible (e.g. "PB04AA9547").
 
-transporter_name: the transport company's own name/letterhead (e.g. "Punjab Transport Company"),
+transporter_name: the transport company's own name/letterhead (e.g. "HPR Hodal Palwal Roadways"),
 not the consignor or consignee.
 
 Do not invent values — use null when unsure. Never confuse lr_number with invoice numbers,
@@ -49,6 +56,8 @@ interface OpenAIChatCompletionResponse {
 interface RawLrExtraction {
   lr_number?: string | null;
   lr_number_label_seen?: string | null;
+  consignor_name?: string | null;
+  consignee_name?: string | null;
   vehicle_number?: string | null;
   transporter_name?: string | null;
 }
@@ -63,6 +72,8 @@ export interface LrVehicleMatch {
 export interface LrExtractionResult {
   lr_number: string | null;
   lr_number_label_seen: string | null;
+  consignor_name: string | null;
+  consignee_name: string | null;
   vehicle_number: string | null;
   transporter_name: string | null;
   /** True when lr_number or vehicle_number is missing — surface for manual review, never blocks. */
@@ -130,7 +141,7 @@ export async function extractLrDetailsFromImage(
       },
     ],
     temperature: 0,
-    max_tokens: 256,
+    max_tokens: 384,
   };
 
   const response = await fetch(OPENAI_CHAT_COMPLETIONS_URL, {
@@ -162,6 +173,8 @@ export async function extractLrDetailsFromImage(
 
   const lrNumber = parseOptionalString(raw.lr_number);
   const lrNumberLabelSeen = lrNumber ? parseOptionalString(raw.lr_number_label_seen) : null;
+  const consignorName = parseOptionalString(raw.consignor_name);
+  const consigneeName = parseOptionalString(raw.consignee_name);
   const vehicleNumber = parseOptionalString(raw.vehicle_number);
   const transporterName = parseOptionalString(raw.transporter_name);
 
@@ -187,6 +200,8 @@ export async function extractLrDetailsFromImage(
 
   logger.info('LR extraction completed', {
     lrNumberExtracted: !!lrNumber,
+    consignorExtracted: !!consignorName,
+    consigneeExtracted: !!consigneeName,
     vehicleNumberExtracted: !!vehicleNumber,
     vehicleFound: vehicleMatch.found,
     needsReview,
@@ -195,6 +210,8 @@ export async function extractLrDetailsFromImage(
   return {
     lr_number: lrNumber,
     lr_number_label_seen: lrNumberLabelSeen,
+    consignor_name: consignorName,
+    consignee_name: consigneeName,
     vehicle_number: vehicleNumber,
     transporter_name: transporterName,
     needs_review: needsReview,

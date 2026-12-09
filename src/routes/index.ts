@@ -50,6 +50,7 @@ import invoiceDispatchPublicRoutes from './invoice-dispatch-public.routes';
 import expenseCategoryRoutes from './expense-category.routes';
 import expenseRoutes from './expense.routes';
 import replenishmentRoutes from './replenishment.routes';
+import gstR1Routes from './gst-r1.routes';
 
 const router = Router();
 
@@ -115,6 +116,7 @@ router.use('/coupons/analytics', couponAnalyticsRoutes);
 router.use('/expense-categories', expenseCategoryRoutes);
 router.use('/expenses', expenseRoutes);
 router.use('/replenishment', replenishmentRoutes);
+router.use('/gst-r1', gstR1Routes);
 
 export default router;
 

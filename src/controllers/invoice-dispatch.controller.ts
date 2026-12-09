@@ -27,9 +27,22 @@ import { appConfig } from '../config/app.config';
 import {
   InternalServerError,
   NotFoundError,
+  ReceivingDocVerificationFailedError,
   ValidationError,
 } from '../utils/errors';
 import { lrExtractionService, LrExtractionResult } from '../services/lr-extraction.service';
+import {
+  billOfSupplyExtractionService,
+  RECEIVING_DOC_VISION_MIME_TYPES,
+} from '../services/bill-of-supply-extraction.service';
+import {
+  billOfSupplyExtractionHintsFromExpected,
+  buildExpectedBillSnapshot,
+  receivingDocVerificationService,
+} from '../services/receiving-doc-verification.service';
+import { loadSalesDocumentContext } from '../services/masters-india-sales-document.service';
+import { receivingDocVerificationFromDispatch } from '../utils/invoice-dispatch-receiving-doc';
+import type { ReceivingDocAnalysisSnapshot } from '../models/receiving-doc-analysis.model';
 import { logger } from '../utils/logger';
 
 const LR_EXTRACTION_IMAGE_MIME_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif'];
@@ -41,6 +54,50 @@ const LR_EXTRACTION_IMAGE_MIME_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 
  * Only runs for images (vision API doesn't read PDFs) and never blocks the upload: any
  * extraction failure is logged and swallowed so the document is still saved successfully.
  */
+async function runReceivingDocOcrAndVerify(
+  invoiceDispatchId: string,
+  file: Express.Multer.File
+): Promise<ReceivingDocAnalysisSnapshot> {
+  if (!appConfig.openai.receivingDocExtractionEnabled) {
+    throw new ValidationError(
+      'Receiving document verification is required but OCR is not enabled on the server'
+    );
+  }
+  validateFileType(file.mimetype, [...RECEIVING_DOC_VISION_MIME_TYPES]);
+
+  const ctx = await loadSalesDocumentContext(invoiceDispatchId);
+  const expected = buildExpectedBillSnapshot(ctx);
+  const hints = billOfSupplyExtractionHintsFromExpected(expected);
+  const extraction = await billOfSupplyExtractionService.extractBillOfSupplyFromDocument(
+    file.buffer,
+    file.mimetype,
+    hints
+  );
+  const { verification } = await receivingDocVerificationService.verifyReceivingDocAgainstDispatch(
+    invoiceDispatchId,
+    extraction
+  );
+
+  if (!verification.upload_allowed) {
+    throw new ReceivingDocVerificationFailedError(
+      `Receiving document does not match this Bill of Supply (match ${verification.match_score}% — minimum ${verification.minimum_required_score}%). Upload the correct Bill of Supply copy.`,
+      {
+        extraction,
+        expected,
+        verification,
+        match_score: verification.match_score,
+      }
+    );
+  }
+
+  return {
+    analyzed_at: new Date().toISOString(),
+    extraction,
+    expected,
+    verification,
+  };
+}
+
 async function attemptLrExtraction(file: Express.Multer.File): Promise<LrExtractionResult | null> {
   if (!appConfig.openai.lrExtractionEnabled) {
     return null;
@@ -134,6 +191,14 @@ function formatDispatch(dispatch: any) {
     lr_pdf_url: dispatch.lr_pdf_url ?? null,
     receiving_doc_image_url: dispatch.receiving_doc_image_url ?? null,
     receiving_doc_pdf_url: dispatch.receiving_doc_pdf_url ?? null,
+    ...(() => {
+      const rd = receivingDocVerificationFromDispatch(dispatch);
+      return {
+        receiving_doc_match_score: rd.match_score,
+        receiving_doc_verification: rd.verification,
+        receiving_doc_analysis: rd.analysis,
+      };
+    })(),
     status: dispatch.status,
     bos_verification_token: dispatch.bos_verification_token ?? null,
     cancel_reason: dispatch.cancel_reason ?? null,
@@ -509,6 +574,84 @@ export class InvoiceDispatchController {
   }
 
   /**
+   * POST /invoice-dispatches/:id/extract-receiving-doc
+   * OCR + verify vs system BoS without saving (preview before upload).
+   */
+  async extractReceivingDoc(
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<Response | void> {
+    try {
+      const id = validate<string>(uuidSchema, req.params.id);
+      const existing = await invoiceDispatchDAO.findById(id);
+      if (!existing) {
+        throw new NotFoundError('Invoice dispatch not found');
+      }
+      if (!req.file) {
+        throw new ValidationError('File is required');
+      }
+      validateFileSize(req.file.size, 10);
+
+      const ctx = await loadSalesDocumentContext(id);
+      const expected = buildExpectedBillSnapshot(ctx);
+      const hints = billOfSupplyExtractionHintsFromExpected(expected);
+      const extraction = await billOfSupplyExtractionService.extractBillOfSupplyFromDocument(
+        req.file.buffer,
+        req.file.mimetype,
+        hints
+      );
+      const { verification } =
+        await receivingDocVerificationService.verifyReceivingDocAgainstDispatch(id, extraction);
+
+      return ResponseHandler.success(
+        res,
+        {
+          extraction,
+          expected,
+          verification,
+          match_score: verification.match_score,
+          upload_allowed: verification.upload_allowed,
+        },
+        'Receiving document analyzed'
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * GET /invoice-dispatches/:id/receiving-doc-verification
+   * Last persisted verification snapshot (after successful upload).
+   */
+  async getReceivingDocVerification(
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<Response | void> {
+    try {
+      const id = validate<string>(uuidSchema, req.params.id);
+      const dispatch = await invoiceDispatchDAO.findById(id);
+      if (!dispatch) {
+        throw new NotFoundError('Invoice dispatch not found');
+      }
+      const rd = receivingDocVerificationFromDispatch(dispatch);
+      return ResponseHandler.success(
+        res,
+        {
+          has_receiving_upload: rd.has_receiving_upload,
+          match_score: rd.match_score,
+          verification: rd.verification,
+          analysis: rd.analysis,
+        },
+        rd.analysis ? 'Receiving document verification' : 'No receiving document verification on file'
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
    * POST /invoice-dispatches/:id/upload-receiving-doc
    * multipart field: file (image or PDF)
    */
@@ -530,13 +673,22 @@ export class InvoiceDispatchController {
       }
 
       validateFileSize(req.file.size, 10);
-      validateFileType(req.file.mimetype, [
-        'image/jpeg',
-        'image/jpg',
-        'image/png',
-        'image/gif',
-        'application/pdf',
-      ]);
+      validateFileType(req.file.mimetype, [...RECEIVING_DOC_VISION_MIME_TYPES]);
+
+      let analysis: ReceivingDocAnalysisSnapshot | null = null;
+      try {
+        analysis = await runReceivingDocOcrAndVerify(id, req.file);
+      } catch (error) {
+        if (error instanceof ReceivingDocVerificationFailedError) {
+          throw error;
+        }
+        logger.warn('Receiving doc OCR failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        throw new ValidationError(
+          'Could not verify this document against the Bill of Supply. Ensure the scan is clear and shows the full Bill of Supply, then try again.'
+        );
+      }
 
       let uploadResult;
       try {
@@ -555,8 +707,14 @@ export class InvoiceDispatchController {
       };
       if (isPdf) {
         updateData.receiving_doc_pdf_url = uploadResult.url;
+        updateData.receiving_doc_image_url = null;
       } else {
         updateData.receiving_doc_image_url = uploadResult.url;
+        updateData.receiving_doc_pdf_url = null;
+      }
+      if (analysis) {
+        updateData.receiving_doc_analysis = analysis;
+        updateData.receiving_doc_match_score = analysis.verification.match_score;
       }
 
       const dispatch = await invoiceDispatchDAO.update(id, updateData);
@@ -564,12 +722,16 @@ export class InvoiceDispatchController {
         throw new NotFoundError('Invoice dispatch not found');
       }
 
+      const rd = receivingDocVerificationFromDispatch(dispatch);
       return ResponseHandler.success(
         res,
         {
           url: uploadResult.url,
           receiving_doc_image_url: dispatch.receiving_doc_image_url,
           receiving_doc_pdf_url: dispatch.receiving_doc_pdf_url,
+          match_score: rd.match_score,
+          verification: rd.verification,
+          analysis: rd.analysis,
         },
         'Receiving document uploaded successfully'
       );

@@ -7,6 +7,31 @@ import { documentUpload } from '../middleware/upload.middleware';
 const router = Router();
 
 /**
+ * @route   POST /api/v1/inward-slip-passes/extract-purchase-bill
+ * @desc    Extract purchase bill fields via AI and verify against ISP form context
+ * @access  Private
+ * @body    file: image (required), inward_slip_pass_id, party_name, vehicle_id, transporter_id, sauda_ids (optional)
+ */
+router.post(
+  '/extract-purchase-bill',
+  authenticate,
+  documentUpload.single('file'),
+  inwardSlipPassController.extractPurchaseBill.bind(inwardSlipPassController)
+);
+
+/**
+ * @route   POST /api/v1/inward-slip-passes/extract-bilti
+ * @desc    Extract bilti / LR fields and verify consignor, consignee, vehicle
+ * @access  Private
+ */
+router.post(
+  '/extract-bilti',
+  authenticate,
+  documentUpload.single('file'),
+  inwardSlipPassController.extractBilti.bind(inwardSlipPassController)
+);
+
+/**
  * @route   GET /api/v1/inward-slip-passes
  * @desc    Get all inward slip passes
  * @access  Private

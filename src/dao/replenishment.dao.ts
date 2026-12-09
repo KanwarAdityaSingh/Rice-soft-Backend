@@ -3,6 +3,7 @@ import type { InventoryLedgerSourceType } from '../models/inventory-ledger.model
 import type {
   ReplenishmentDraftAllocation,
   ReplenishmentLedgerEntry,
+  ReplenishmentStockBrandOption,
   ReplenishmentStockRow,
   ReplenishmentTrendRow,
   TruckSizeConfig,
@@ -49,8 +50,17 @@ export class ReplenishmentDAO {
     return this.listTruckSizes(false);
   }
 
-  async getStock(godownId: string): Promise<ReplenishmentStockRow[]> {
+  async getStock(godownId: string, brandId?: string): Promise<ReplenishmentStockRow[]> {
+    const params: unknown[] = [godownId];
+    let brandFilter = '';
+    if (brandId) {
+      params.push(brandId);
+      brandFilter = ` AND p.brand_id = $${params.length}`;
+    }
+
     const result = await db.query<{
+      brand_id: string | null;
+      brand_name: string | null;
       product_id: string;
       product_name: string;
       packaging_id: string;
@@ -58,25 +68,62 @@ export class ReplenishmentDAO {
       packet_type: string | null;
       fgi_kg: string | number;
       fgi_packets: string | number;
+      stock_since: Date;
+      transfer_bag_per_wt_kg: string | number | null;
     }>(
-      `SELECT fgi.product_id,
+      `SELECT p.brand_id,
+              NULLIF(TRIM(COALESCE(b.name, p.brand::text, '')), '') AS brand_name,
+              fgi.product_id,
               COALESCE(p.name, '') AS product_name,
               fgi.packaging_id,
               pkg.holding_capacity,
               COALESCE(pm.name, pkg.packet_type) AS packet_type,
               COALESCE(SUM(fgi.total_weight), 0) AS fgi_kg,
-              COALESCE(SUM(fgi.no_of_packets), 0) AS fgi_packets
+              COALESCE(SUM(fgi.no_of_packets), 0) AS fgi_packets,
+              MIN(fgi.created_at) AS stock_since,
+              (
+                SELECT COALESCE(
+                  NULLIF(idl.bag_weight, 0),
+                  CASE
+                    WHEN idl.no_of_bags IS NOT NULL AND idl.no_of_bags > 0 AND idl.quantity > 0
+                    THEN ROUND((idl.quantity::numeric / idl.no_of_bags), 2)
+                  END,
+                  CASE
+                    WHEN idl.packet_count IS NOT NULL AND idl.packet_count > 0 AND idl.quantity > 0
+                    THEN ROUND((idl.quantity::numeric / idl.packet_count), 2)
+                  END,
+                  NULLIF(ssl.bag_weight, 0)
+                )
+                FROM inventory_ledger il
+                INNER JOIN invoice_dispatches d ON d.id = il.source_id
+                INNER JOIN sales_saudas ss ON ss.id = d.sales_sauda_id
+                  AND ss.movement_type = 'godown_transfer'
+                INNER JOIN invoice_dispatch_lines idl ON idl.invoice_dispatch_id = d.id
+                  AND idl.product_id = p.id
+                  AND idl.packaging_id IS NOT DISTINCT FROM fgi.packaging_id
+                LEFT JOIN sales_sauda_lines ssl ON ssl.id = idl.sales_sauda_line_id
+                WHERE il.godown_id = $1
+                  AND il.source_type = 'godown_transfer'
+                  AND il.quantity_change > 0
+                  AND il.product_id = p.id
+                  AND il.packaging_id IS NOT DISTINCT FROM fgi.packaging_id
+                ORDER BY il.created_at DESC
+                LIMIT 1
+              ) AS transfer_bag_per_wt_kg
        FROM finished_goods_inventory fgi
        INNER JOIN products p ON p.id = fgi.product_id
+       LEFT JOIN brands b ON b.id = p.brand_id
        INNER JOIN packaging pkg ON pkg.id = fgi.packaging_id
        LEFT JOIN packaging_materials pm ON pm.id = pkg.packaging_material_id
-       WHERE fgi.godown_id = $1
-       GROUP BY fgi.product_id, p.name, fgi.packaging_id, pkg.holding_capacity, pm.name, pkg.packet_type
+       WHERE fgi.godown_id = $1${brandFilter}
+       GROUP BY p.brand_id, b.name, p.brand, fgi.product_id, p.name, fgi.packaging_id, pkg.holding_capacity, pm.name, pkg.packet_type
        HAVING COALESCE(SUM(fgi.total_weight), 0) > 0 OR COALESCE(SUM(fgi.no_of_packets), 0) > 0
-       ORDER BY p.name ASC, pkg.holding_capacity ASC`,
-      [godownId]
+       ORDER BY brand_name ASC NULLS LAST, p.name ASC, pkg.holding_capacity ASC`,
+      params
     );
     return result.rows.map((r) => ({
+      brand_id: r.brand_id,
+      brand_name: r.brand_name,
       product_id: r.product_id,
       product_name: r.product_name,
       packaging_id: r.packaging_id,
@@ -84,6 +131,39 @@ export class ReplenishmentDAO {
       packet_type: r.packet_type,
       fgi_kg: toNum(r.fgi_kg),
       fgi_packets: toNum(r.fgi_packets),
+      stock_since: r.stock_since,
+      transfer_bag_per_wt_kg:
+        r.transfer_bag_per_wt_kg != null ? toNum(r.transfer_bag_per_wt_kg) : null,
+    }));
+  }
+
+  async getStockBrandOptions(godownId: string): Promise<ReplenishmentStockBrandOption[]> {
+    const result = await db.query<{
+      brand_id: string;
+      brand_name: string;
+      sku_count: string;
+    }>(
+      `SELECT p.brand_id,
+              COALESCE(NULLIF(TRIM(COALESCE(b.name, p.brand::text, '')), ''), 'Unbranded') AS brand_name,
+              COUNT(*)::text AS sku_count
+       FROM (
+         SELECT fgi.product_id, fgi.packaging_id
+         FROM finished_goods_inventory fgi
+         WHERE fgi.godown_id = $1
+         GROUP BY fgi.product_id, fgi.packaging_id
+         HAVING COALESCE(SUM(fgi.total_weight), 0) > 0 OR COALESCE(SUM(fgi.no_of_packets), 0) > 0
+       ) skus
+       INNER JOIN products p ON p.id = skus.product_id
+       LEFT JOIN brands b ON b.id = p.brand_id
+       WHERE p.brand_id IS NOT NULL
+       GROUP BY p.brand_id, b.name, p.brand
+       ORDER BY brand_name ASC`,
+      [godownId]
+    );
+    return result.rows.map((r) => ({
+      brand_id: r.brand_id,
+      brand_name: r.brand_name,
+      sku_count: parseInt(r.sku_count, 10),
     }));
   }
 

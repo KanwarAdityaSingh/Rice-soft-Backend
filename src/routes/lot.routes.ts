@@ -1,9 +1,35 @@
 import { Router } from 'express';
 import { lotController } from '../controllers/lot.controller';
+import { lotImportController } from '../controllers/lot-import.controller';
 import { authenticate } from '../middleware/auth.middleware';
+import { requireAdmin } from '../middleware/admin.middleware';
 import { auditLog } from '../middleware/audit.middleware';
+import { spreadsheetUpload } from '../middleware/upload.middleware';
 
 const router = Router();
+
+router.get(
+  '/export',
+  authenticate,
+  requireAdmin,
+  lotImportController.exportWorkbook.bind(lotImportController)
+);
+
+router.post(
+  '/import/preview',
+  authenticate,
+  requireAdmin,
+  spreadsheetUpload,
+  lotImportController.preview.bind(lotImportController)
+);
+
+router.post(
+  '/import/apply',
+  authenticate,
+  requireAdmin,
+  auditLog('UPDATE', 'inward_slip_lots'),
+  lotImportController.apply.bind(lotImportController)
+);
 
 /**
  * @route   GET /api/v1/lots

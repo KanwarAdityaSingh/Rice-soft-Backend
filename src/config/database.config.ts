@@ -1,7 +1,9 @@
 import { PoolConfig } from 'pg';
 import dotenv from 'dotenv';
 
-dotenv.config();
+dotenv.config({
+  override: (process.env.NODE_ENV || 'development') === 'development',
+});
 
 export const databaseConfig: PoolConfig = {
   host: process.env.DB_HOST || 'localhost',

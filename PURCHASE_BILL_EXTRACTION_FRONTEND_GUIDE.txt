@@ -1,0 +1,118 @@
+===================================================================================
+PURCHASE BILL AI EXTRACTION — FRONTEND INTEGRATION
+===================================================================================
+
+Prefill only: bill_number and bill_date.
+Show all other extracted fields in a review panel with per-field verification badges
+(driven by response.verification — not by the LLM).
+
+===================================================================================
+ENDPOINT
+===================================================================================
+
+POST /api/v1/inward-slip-passes/extract-purchase-bill
+Content-Type: multipart/form-data
+Auth: Bearer token required
+
+Form fields:
+  file                  (required)  JPEG, PNG, or GIF (max 10 MB) — photos/scans only
+  inward_slip_pass_id   (optional)  UUID — loads party, vehicle, transporter, saudas from ISP
+  party_name            (optional)  Seller on form (for party vs bill seller check)
+  vehicle_id            (optional)  UUID
+  transporter_id        (optional)  UUID
+  sauda_ids             (optional)  JSON array string e.g. ["uuid1"] or comma-separated
+
+On create ISP (no id yet): send party_name, vehicle_id, transporter_id, sauda_ids with the file.
+
+===================================================================================
+LIST / DETAIL (after upload + migration 232)
+===================================================================================
+
+GET /api/v1/inward-slip-passes and GET /api/v1/inward-slip-passes/:id include:
+
+  purchase_bill_needs_review   boolean | null
+  purchase_bill_verification     object | null  (verification slice from snapshot)
+  purchase_bill_analysis         object | null  { prefill, extraction, verification, needs_review }
+
+Set when a purchase bill IMAGE is uploaded with OCR enabled. PDF upload clears the snapshot.
+Re-upload image to refresh. Extract-only (no upload) does not persist — use upload on saved ISP.
+
+===================================================================================
+RESPONSE SHAPE (extract / upload)
+===================================================================================
+
+{
+  "prefill": {
+    "bill_number": "BCPL-BS/426",
+    "bill_date": "2026-12-04"
+  },
+  "extraction": { ... raw OCR fields ... },
+  "verification": {
+    "purchaser": { "checked", "matches", "expected_name", "extracted_name", "gstin_matches", ... },
+    "purchaser_address": { "checked", "matches", "expected_address", "extracted_address", "similarity_score" },
+    "party": { "checked", "matches", "entered_party_name", "extracted_seller_name", "similarity_score" },
+    "vehicle": { "checked", "matches", "mismatch_flagged", "isp_vehicle_number", "parchi_vehicle_number" },
+    "transporter": { "checked", "matches", "entered_transporter_name", "extracted_transporter_name", ... },
+    "sauda_rate": { "checked", "matches", "extracted_rate_per_quintal", "sauda_rates": [{ "sauda_id", "rate" }] },
+    "needs_review": boolean
+  },
+  "needs_review": boolean
+}
+
+UI badges:
+  matches === true  → Verified
+  matches === false → Mismatch
+  checked === false or extraction field null → Not checked / Could not read
+
+Mismatches are warnings only (same policy as kaanta vehicle mismatch).
+
+===================================================================================
+UPLOAD (EXISTING ISP)
+===================================================================================
+
+POST /api/v1/inward-slip-passes/:id/upload-purchase-bill
+
+Still uploads PDF or image. For image uploads with OCR enabled:
+
+  - Backend auto-saves bill_number / bill_date from OCR when not sent in the form body.
+  - Response data includes:
+      bill_number, bill_date  (persisted on ISP — use to refresh form fields)
+      prefill, extraction, verification, needs_review  (same as extract endpoint)
+      purchase_bill_analysis  (alias object with all of the above)
+
+On file change you MUST read this response (or call extract-purchase-bill before save)
+to show verification badges — choosing a file alone does not call the API.
+
+CREATE flow (ISP not saved yet):
+  On purchase bill file select → POST extract-purchase-bill with form context only.
+  Do NOT use upload-purchase-bill until the ISP exists.
+
+Best-effort OCR; upload succeeds even if OCR fails.
+
+===================================================================================
+BILTI / LR (INWARD SLIP PASS)
+===================================================================================
+
+POST /api/v1/inward-slip-passes/extract-bilti
+  file (required, image), inward_slip_pass_id, party_name, vehicle_id (optional)
+
+POST /api/v1/inward-slip-passes/:id/upload-bilti
+  Images: response may include extraction + verification (bilti_analysis).
+
+verification:
+  consignor  — bill consignor vs ISP party_name (seller), similarity >= 85
+  consignee  — bill consignee vs DEFAULT_RECIPIENT_NAME (ADHRA), similarity >= 90
+  vehicle    — truck no on bilti vs ISP vehicle (normalized exact match)
+
+extraction (LR service) also returns lr_number, transporter_name (letterhead).
+
+Example consignee mismatch: bilti "M/s M.R. Amrit Agro Products" vs ADHRA LLP → Mismatch.
+
+===================================================================================
+ENV (BACKEND)
+===================================================================================
+
+OPENAI_PURCHASE_BILL_EXTRACTION_ENABLED=true
+OPENAI_PURCHASE_BILL_MODEL=gpt-4o
+DEFAULT_RECIPIENT_NAME=ADHRA AMRIT AGRO PRODUCTS LLP
+DEFAULT_RECIPIENT_GSTIN=06ABTFA0708R1ZX

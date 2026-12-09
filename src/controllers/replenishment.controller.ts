@@ -9,6 +9,7 @@ import {
   replenishmentPreviewSchema,
   createReplenishmentPlanSchema,
   replaceTruckSizesSchema,
+  replenishmentStockQuerySchema,
 } from '../utils/validators';
 import { ValidationError } from '../utils/errors';
 import type {
@@ -82,8 +83,11 @@ export class ReplenishmentController {
 
   async getStock(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
     try {
-      const godownId = parseGodownQuery(req);
-      const data = await replenishmentService.getStock(godownId);
+      const { godown_id: godownId, brand_id: brandId } = validate<{
+        godown_id: string;
+        brand_id?: string;
+      }>(replenishmentStockQuerySchema, req.query);
+      const data = await replenishmentService.getStock(godownId, brandId);
       return ResponseHandler.success(res, data);
     } catch (error) {
       next(error);

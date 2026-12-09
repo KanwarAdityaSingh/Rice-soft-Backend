@@ -73,6 +73,17 @@ router.post(
   invoiceDispatchController.uploadLr.bind(invoiceDispatchController)
 );
 router.post(
+  '/:id/extract-receiving-doc',
+  authenticate,
+  documentUpload.single('file'),
+  invoiceDispatchController.extractReceivingDoc.bind(invoiceDispatchController)
+);
+router.get(
+  '/:id/receiving-doc-verification',
+  authenticate,
+  invoiceDispatchController.getReceivingDocVerification.bind(invoiceDispatchController)
+);
+router.post(
   '/:id/upload-receiving-doc',
   authenticate,
   documentUpload.single('file'),

@@ -19,6 +19,20 @@ Scoring rules:
 - Do NOT expand abbreviations in your output. Do not rewrite, correct, or suggest alternative names.
 - If unsure, score lower rather than higher.`;
 
+const BUSINESS_ADDRESS_SIMILARITY_SYSTEM_PROMPT = `You are an Indian business address similarity scorer.
+
+You receive exactly two address strings: A (expected / master) and B (from a purchase bill OCR).
+
+Return ONLY a single integer from 0 to 100. No words, no JSON, no punctuation, no explanation.
+
+Scoring rules:
+- Score how likely A and B describe the same physical business location.
+- Ignore case, extra spaces, commas, periods, and hyphen vs space (PHASE-III vs PHASE III).
+- Treat common equivalents: PLOT NO / PLOT NO. / PLOT #, SECTOR / SEC, MEGA FOOD(S) PARK, INDUSTRIAL AREA / INDUSTRIES AREA, HSIIDC, BARHI, SONIPAT, pincode 131101 when both mention Sonipat/Barhi region.
+- Do NOT match when cities, plots, or sectors clearly differ.
+- Partial OCR on B is OK if the core location (plot, sector, park, city) still aligns with A.
+- If unsure, score lower rather than higher.`;
+
 interface OpenAIChatCompletionResponse {
   choices?: Array<{
     finish_reason?: string;
@@ -35,10 +49,35 @@ export async function scoreAccountHolderNameSimilarity(
   bankRecordName: string,
   enteredName: string
 ): Promise<number | null> {
-  const { apiKey, model, enabled } = appConfig.openai;
+  const { apiKey, enabled } = appConfig.openai;
 
   if (!enabled || !apiKey) {
     logger.warn('Account holder name similarity skipped: OpenAI not configured');
+    return null;
+  }
+
+  return scoreTextSimilarity(
+    ACCOUNT_HOLDER_NAME_SIMILARITY_SYSTEM_PROMPT,
+    'bankRecordName',
+    'enteredName',
+    bankRecordName,
+    enteredName,
+    'Account holder name similarity'
+  );
+}
+
+async function scoreTextSimilarity(
+  systemPrompt: string,
+  labelA: string,
+  labelB: string,
+  valueA: string,
+  valueB: string,
+  logContext: string
+): Promise<number | null> {
+  const { apiKey, model, enabled } = appConfig.openai;
+
+  if (!enabled || !apiKey) {
+    logger.warn(`${logContext} skipped: OpenAI not configured`);
     return null;
   }
 
@@ -47,15 +86,13 @@ export async function scoreAccountHolderNameSimilarity(
     const requestBody: Record<string, unknown> = {
       model,
       messages: [
-        { role: 'system', content: ACCOUNT_HOLDER_NAME_SIMILARITY_SYSTEM_PROMPT },
+        { role: 'system', content: systemPrompt },
         {
           role: 'user',
-          content: `A: ${bankRecordName}\nB: ${enteredName}`,
+          content: `A: ${valueA}\nB: ${valueB}`,
         },
       ],
     };
-    // GPT-5 models use reasoning tokens that count against max_completion_tokens.
-    // A low limit (e.g. 16) often yields empty message.content after reasoning only.
     if (isGpt5Family) {
       requestBody.max_completion_tokens = appConfig.openai.maxCompletionTokens;
       requestBody.reasoning_effort = appConfig.openai.reasoningEffort;
@@ -75,7 +112,7 @@ export async function scoreAccountHolderNameSimilarity(
 
     if (!response.ok) {
       const errorBody = await response.text();
-      logger.warn('OpenAI name similarity request failed', {
+      logger.warn(`${logContext} OpenAI request failed`, {
         status: response.status,
         body: errorBody.slice(0, 500),
       });
@@ -87,7 +124,7 @@ export async function scoreAccountHolderNameSimilarity(
     const content = choice?.message?.content?.trim() ?? '';
     const match = content.match(/\b(\d{1,3})\b/);
     if (!match) {
-      logger.warn('OpenAI name similarity returned non-numeric content', {
+      logger.warn(`${logContext} returned non-numeric content`, {
         content,
         finishReason: choice?.finish_reason,
         model,
@@ -96,19 +133,37 @@ export async function scoreAccountHolderNameSimilarity(
     }
 
     const score = Math.min(100, Math.max(0, parseInt(match[1], 10)));
-    logger.info('Account holder name similarity scored', {
-      bankRecordName,
-      enteredName,
+    logger.info(`${logContext} scored`, {
+      [labelA]: valueA.slice(0, 80),
+      [labelB]: valueB.slice(0, 80),
       score,
       model,
     });
     return score;
   } catch (error) {
-    logger.error('OpenAI name similarity request error', { error });
+    logger.error(`${logContext} request error`, { error });
     return null;
   }
 }
 
+/**
+ * Returns 0–100 similarity for Indian business addresses, or null if unavailable.
+ */
+export async function scoreBusinessAddressSimilarity(
+  expectedAddress: string,
+  extractedAddress: string
+): Promise<number | null> {
+  return scoreTextSimilarity(
+    BUSINESS_ADDRESS_SIMILARITY_SYSTEM_PROMPT,
+    'expectedAddress',
+    'extractedAddress',
+    expectedAddress,
+    extractedAddress,
+    'Business address similarity'
+  );
+}
+
 export const nameSimilarityService = {
   scoreAccountHolderNameSimilarity,
+  scoreBusinessAddressSimilarity,
 };

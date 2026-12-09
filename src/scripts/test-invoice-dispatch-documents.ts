@@ -150,6 +150,8 @@ function fakeDispatch(overrides: Partial<InvoiceDispatch> = {}): InvoiceDispatch
     lr_pdf_url: null,
     receiving_doc_image_url: null,
     receiving_doc_pdf_url: null,
+    receiving_doc_match_score: null,
+    receiving_doc_analysis: null,
     document_compliance_required: true,
     status: 'confirmed',
     bos_verification_token: null,

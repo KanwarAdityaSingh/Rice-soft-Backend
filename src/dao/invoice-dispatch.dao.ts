@@ -27,6 +27,7 @@ const INVOICE_DISPATCH_SELECT = `
   status, bos_verification_token,
   bos_verification_token_created_at,
   document_compliance_required,
+  receiving_doc_match_score, receiving_doc_analysis,
   cancel_reason, created_at, updated_at, created_by, updated_by
 `;
 
@@ -285,6 +286,16 @@ export class InvoiceDispatchDAO {
     if (data.receiving_doc_pdf_url !== undefined) {
       fields.push(`receiving_doc_pdf_url = $${n++}`);
       values.push(data.receiving_doc_pdf_url || null);
+    }
+    if (data.receiving_doc_match_score !== undefined) {
+      fields.push(`receiving_doc_match_score = $${n++}`);
+      values.push(data.receiving_doc_match_score ?? null);
+    }
+    if (data.receiving_doc_analysis !== undefined) {
+      fields.push(`receiving_doc_analysis = $${n++}::jsonb`);
+      values.push(
+        data.receiving_doc_analysis ? JSON.stringify(data.receiving_doc_analysis) : null
+      );
     }
     if (data.transportation_cost !== undefined) {
       fields.push(`transportation_cost = $${n++}`);

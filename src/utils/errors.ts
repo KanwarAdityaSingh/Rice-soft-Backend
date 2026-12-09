@@ -18,6 +18,16 @@ export class ValidationError extends AppError {
   }
 }
 
+/** Receiving document OCR did not match the Bill of Supply closely enough to allow upload. */
+export class ReceivingDocVerificationFailedError extends AppError {
+  constructor(
+    message: string,
+    public readonly payload: Record<string, unknown>
+  ) {
+    super(message, 400);
+  }
+}
+
 export class BadRequestError extends AppError {
   constructor(message: string) {
     super(message, 400);

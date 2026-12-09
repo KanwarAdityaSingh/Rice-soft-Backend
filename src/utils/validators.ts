@@ -1278,6 +1278,12 @@ export const updateLotSchema = Joi.object({
   updated_by: Joi.string().optional().uuid(),
 }).min(1);
 
+export const lotImportApplySchema = Joi.object({
+  preview_token: Joi.string().required().uuid(),
+  extra_lots_policy: Joi.string().valid('keep_renumber_after', 'unchanged').optional(),
+  skip_blocked_deletes: Joi.boolean().optional(),
+});
+
 // Kaanta validation schemas
 export const createKaantaSchema = Joi.object({
   godown_id: Joi.string().optional().uuid(),
@@ -1308,6 +1314,20 @@ export const updateKaantaSchema = Joi.object({
 
 export const extractKaantaWeightsSchema = Joi.object({
   inward_slip_pass_id: Joi.string().optional().uuid(),
+});
+
+export const extractPurchaseBillSchema = Joi.object({
+  inward_slip_pass_id: Joi.string().optional().uuid(),
+  party_name: Joi.string().optional().allow(null, '').trim().max(255),
+  vehicle_id: Joi.string().optional().uuid(),
+  transporter_id: Joi.string().optional().uuid(),
+  sauda_ids: Joi.array().items(Joi.string().uuid()).optional().default([]),
+});
+
+export const extractBiltiSchema = Joi.object({
+  inward_slip_pass_id: Joi.string().optional().uuid(),
+  party_name: Joi.string().optional().allow(null, '').trim().max(255),
+  vehicle_id: Joi.string().optional().uuid(),
 });
 
 // Vehicle validation schemas
@@ -2356,6 +2376,11 @@ export const createReplenishmentPlanSchema = replenishmentPreviewSchema.keys({
   notes: Joi.string().allow(null, '').max(2000).optional(),
 });
 
+export const replenishmentStockQuerySchema = Joi.object({
+  godown_id: Joi.string().uuid().required(),
+  brand_id: Joi.string().uuid().optional(),
+});
+
 export const replaceTruckSizesSchema = Joi.object({
   sizes: Joi.array()
     .items(
@@ -2368,6 +2393,50 @@ export const replaceTruckSizesSchema = Joi.object({
     )
     .min(1)
     .required(),
+});
+
+const gstin15Schema = Joi.string()
+  .trim()
+  .uppercase()
+  .length(15)
+  .pattern(/^[0-9]{2}[A-Z0-9]{13}$/)
+  .required()
+  .messages({ 'string.pattern.base': 'gstin must be a valid 15-character GSTIN' });
+
+export const gstr1PeriodQuerySchema = Joi.object({
+  gstin: gstin15Schema,
+  month: Joi.string()
+    .trim()
+    .pattern(/^\d{4}-(0[1-9]|1[0-2])$/)
+    .required()
+    .messages({ 'string.pattern.base': 'month must be YYYY-MM' }),
+});
+
+const gstr1ExempBucketSchema = Joi.string().valid(
+  'inter_registered',
+  'intra_registered',
+  'inter_unregistered',
+  'intra_unregistered'
+);
+
+export const gstr1DispatchDetailsQuerySchema = gstr1PeriodQuerySchema.keys({
+  section: Joi.string()
+    .valid('all', 'exemp', 'hsn_b2b', 'hsn_b2c', 'docs')
+    .optional()
+    .default('all'),
+  exemp_bucket: gstr1ExempBucketSchema.when('section', {
+    is: 'exemp',
+    then: Joi.optional(),
+    otherwise: Joi.forbidden(),
+  }),
+  hsn: Joi.string()
+    .trim()
+    .max(20)
+    .when('section', {
+      is: Joi.valid('hsn_b2b', 'hsn_b2c'),
+      then: Joi.optional(),
+      otherwise: Joi.forbidden(),
+    }),
 });
 
 

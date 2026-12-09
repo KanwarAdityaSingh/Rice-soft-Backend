@@ -64,3 +64,27 @@ export const documentOcrUpload = multer({
   fileFilter: licenseOcrFileFilter,
 }).single('file');
 
+const spreadsheetMimeTypes = new Set([
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'text/csv',
+  'application/csv',
+  'application/octet-stream',
+]);
+
+const spreadsheetFileFilter = (_req: Request, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
+  const ext = file.originalname.toLowerCase();
+  const byExt = ext.endsWith('.xls') || ext.endsWith('.xlsx') || ext.endsWith('.csv');
+  if (spreadsheetMimeTypes.has(file.mimetype) || byExt) {
+    cb(null, true);
+  } else {
+    cb(new Error('Only .xls, .xlsx, or .csv spreadsheets are allowed'));
+  }
+};
+
+export const spreadsheetUpload = multer({
+  storage,
+  limits: { fileSize: 15 * 1024 * 1024 },
+  fileFilter: spreadsheetFileFilter,
+}).single('file');
+

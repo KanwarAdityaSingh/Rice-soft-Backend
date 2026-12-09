@@ -176,6 +176,35 @@ export const appConfig = {
     bagExtractionEnabled: process.env.OPENAI_BAG_EXTRACTION_ENABLED !== 'false',
     /** Bag fronts are printed / high-contrast — defaults to gpt-4o. */
     bagModel: process.env.OPENAI_BAG_MODEL || 'gpt-4o',
+    /** Vision extraction of purchase bills (bill no/date, seller, purchaser, vehicle, rate). */
+    purchaseBillExtractionEnabled:
+      process.env.OPENAI_PURCHASE_BILL_EXTRACTION_ENABLED !== 'false',
+    /** Handwritten + varied GST invoices — defaults to gpt-4o. */
+    purchaseBillModel: process.env.OPENAI_PURCHASE_BILL_MODEL || 'gpt-4o',
+    /** Minimum similarity for seller/party and transporter name checks (0–100). */
+    purchaseBillPartySimilarityThreshold: parseInt(
+      process.env.PURCHASE_BILL_PARTY_SIMILARITY_THRESHOLD || '85',
+      10
+    ),
+    /** Minimum similarity for purchaser vs default recipient name (0–100). */
+    purchaseBillPurchaserSimilarityThreshold: parseInt(
+      process.env.PURCHASE_BILL_PURCHASER_SIMILARITY_THRESHOLD || '90',
+      10
+    ),
+    /** Minimum similarity for buyer address vs DEFAULT_RECIPIENT_ADDRESS (0–100). */
+    purchaseBillAddressSimilarityThreshold: parseInt(
+      process.env.PURCHASE_BILL_ADDRESS_SIMILARITY_THRESHOLD || '80',
+      10
+    ),
+    /** Vision OCR of receiving POD that should match the system Bill of Supply. */
+    receivingDocExtractionEnabled:
+      process.env.OPENAI_RECEIVING_DOC_EXTRACTION_ENABLED !== 'false',
+    receivingDocModel: process.env.OPENAI_RECEIVING_DOC_MODEL || 'gpt-4o',
+    /** Block receiving-doc upload when OCR vs BoS match score is below this (0–100). */
+    receivingDocMatchThreshold: parseInt(
+      process.env.RECEIVING_DOC_MATCH_THRESHOLD || '90',
+      10
+    ),
   },
 
   otp: {
@@ -220,6 +249,8 @@ export const appConfig = {
     name: process.env.DEFAULT_RECIPIENT_NAME || 'ADHRA AMRIT AGRO PRODUCTS LLP',
     address: process.env.DEFAULT_RECIPIENT_ADDRESS || 'Plot No. 09, Sector 23, Phase-III, HSIIDC Industrial Estate, Barhi, Sonipat, Haryana, India-131101',
     llpin: process.env.DEFAULT_RECIPIENT_LLPIN || 'AAU-3262',
+    /** GSTIN on purchase bills for buyer/consignee — used when OCR reads purchaser GSTIN. */
+    gstin: (process.env.DEFAULT_RECIPIENT_GSTIN || '06ABTFA0708R1ZX').trim().toUpperCase(),
   },
 
   coupons: {

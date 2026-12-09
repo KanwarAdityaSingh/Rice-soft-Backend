@@ -31,6 +31,38 @@ import {
 } from './replenishment-engine';
 import { NotFoundError, ValidationError } from '../utils/errors';
 import type { ReplenishmentPlanStatus } from '../constants/replenishment';
+import type {
+  ReplenishmentBagPerWtSource,
+  ReplenishmentStockRow,
+} from '../models/replenishment.model';
+
+function resolveBagPerWt(row: ReplenishmentStockRow): {
+  bag_per_wt_kg: number;
+  bag_per_wt_source: ReplenishmentBagPerWtSource;
+} {
+  if (row.transfer_bag_per_wt_kg != null && row.transfer_bag_per_wt_kg > 0) {
+    return {
+      bag_per_wt_kg: round3(row.transfer_bag_per_wt_kg),
+      bag_per_wt_source: 'godown_transfer',
+    };
+  }
+  if (row.holding_capacity > 0) {
+    return {
+      bag_per_wt_kg: row.holding_capacity,
+      bag_per_wt_source: 'packaging',
+    };
+  }
+  if (row.fgi_packets > 0) {
+    return {
+      bag_per_wt_kg: round3(row.fgi_kg / row.fgi_packets),
+      bag_per_wt_source: 'inventory_average',
+    };
+  }
+  return {
+    bag_per_wt_kg: row.holding_capacity,
+    bag_per_wt_source: 'packaging',
+  };
+}
 
 function uniqueIds(ids: string[]): string[] {
   const seen = new Set<string>();
@@ -63,22 +95,51 @@ export class ReplenishmentService {
     return replenishmentDAO.replaceTruckSizes(sizes);
   }
 
-  async getStock(godownId: string) {
+  async getStock(godownId: string, brandId?: string) {
     const godown = await godownService.assertActive(godownId);
-    const rows = await replenishmentDAO.getStock(godownId);
+    const [rows, brands] = await Promise.all([
+      replenishmentDAO.getStock(godownId, brandId),
+      replenishmentDAO.getStockBrandOptions(godownId),
+    ]);
     const fgiKg = round3(rows.reduce((s, r) => s + r.fgi_kg, 0));
+    const nowMs = Date.now();
     return {
       godown_id: godown.id,
       godown_name: godown.name,
+      filter: {
+        brand_id: brandId ?? null,
+      },
+      brands,
       totals: {
         fgi_kg: fgiKg,
         fgi_tonnes: kgToTonnes(fgiKg),
         sku_count: rows.length,
       },
-      items: rows.map((r) => ({
-        ...r,
-        fgi_tonnes: kgToTonnes(r.fgi_kg),
-      })),
+      items: rows.map((r) => {
+        const sinceMs = new Date(r.stock_since).getTime();
+        const days_in_godown = Number.isFinite(sinceMs)
+          ? Math.max(0, Math.floor((nowMs - sinceMs) / 86_400_000))
+          : 0;
+        const bagPerWt = resolveBagPerWt(r);
+        return {
+          brand_id: r.brand_id,
+          brand_name: r.brand_name,
+          product_id: r.product_id,
+          product_name: r.product_name,
+          packaging_id: r.packaging_id,
+          holding_capacity: r.holding_capacity,
+          packet_type: r.packet_type,
+          fgi_kg: r.fgi_kg,
+          fgi_packets: r.fgi_packets,
+          fgi_tonnes: kgToTonnes(r.fgi_kg),
+          bag_per_wt_kg: bagPerWt.bag_per_wt_kg,
+          bag_per_wt_source: bagPerWt.bag_per_wt_source,
+          transfer_bag_per_wt_kg: r.transfer_bag_per_wt_kg,
+          stock_since:
+            r.stock_since instanceof Date ? r.stock_since.toISOString() : String(r.stock_since),
+          days_in_godown,
+        };
+      }),
     };
   }
 

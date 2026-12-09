@@ -1,0 +1,23 @@
+GET /api/v1/replenishment/stock?godown_id={uuid}&brand_id={uuid optional}
+
+Response data:
+  godown_id, godown_name
+  filter: { brand_id: null | selected uuid }
+  brands: [{ brand_id, brand_name, sku_count }]  — for filter dropdown (all brands with stock at godown)
+  totals: { fgi_kg, fgi_tonnes, sku_count }
+  items[]:
+    brand_id, brand_name
+    product_id, product_name
+    packaging_id, holding_capacity, packet_type
+    fgi_kg, fgi_packets, fgi_tonnes
+    stock_since — ISO timestamp of oldest FGI row for this product+pack at godown
+    days_in_godown — whole days since stock_since (server time)
+    bag_per_wt_kg — kg per bag for display ("Bag per wt")
+    bag_per_wt_source — godown_transfer | packaging | inventory_average
+    transfer_bag_per_wt_kg — value from latest inbound godown transfer line (null if never transferred in)
+
+UI:
+  - Show Brand column; group or sort by brand_name.
+  - Brand filter: use brands[]; on change reload with brand_id query param (totals/items reflect filter).
+  - Show "Since {date}" or "{days_in_godown} days" per row.
+  - Show bag per wt as bag_per_wt_kg (prefer when bag_per_wt_source=godown_transfer; tooltip if fallback).
