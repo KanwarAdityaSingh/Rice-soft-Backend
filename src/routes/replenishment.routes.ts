@@ -15,6 +15,7 @@ router.put(
 );
 
 router.get('/stock', authenticate, c.getStock.bind(c));
+router.get('/ledger/stock-voucher', authenticate, c.getStockVoucher.bind(c));
 router.get('/ledger', authenticate, c.getLedger.bind(c));
 
 router.post('/preview', authenticate, c.preview.bind(c));

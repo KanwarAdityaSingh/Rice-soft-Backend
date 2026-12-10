@@ -97,22 +97,46 @@ Do **not** cache preview across confirm-sale; always re-fetch. Stock is live.
 
 **GET** `/api/v1/replenishment/stock?godown_id=<uuid>`
 
-`data.totals`: `fgi_kg`, `fgi_tonnes`, `sku_count`  
-`data.items[]`: `product_id`, `product_name`, `packaging_id`, `holding_capacity`, `packet_type`, `fgi_kg`, `fgi_packets`, `fgi_tonnes`
+Optional: `brand_id`.
 
-This is physical stock **including** bags already on draft invoices (they have not left yet). ATP (free stock) is only on **preview**.
+`data.totals`: `fgi_kg`, `fgi_tonnes`, `sku_count`  
+`data.items[]`: `product_id`, `product_name`, `packaging_id`, `holding_capacity`, `packet_type`, `fgi_kg`, `fgi_packets`, `fgi_tonnes`, `stock_since`, `days_in_godown`, bag per wt fields.
+
+Physical **live** FGI stock **including** bags already on draft invoices (they have not left yet). ATP (free stock) is only on **preview**. For historical ledger views use **stock voucher** (`/ledger/stock-voucher`) with a date range.
 
 **Check:** transfer 10 bags into Delhi (confirm dispatch) → stock up. Confirm a sale of 10 from Delhi → stock **0**. If that fails, do not use this module until FGI confirm is fixed.
 
 ---
 
-## 6) Flow B — ledger (movement history)
+## 6) Flow B — stock voucher (Tally-style ledger UI)
+
+**GET** `/api/v1/replenishment/ledger/stock-voucher?godown_id=<uuid>&from_date=YYYY-MM-DD&to_date=YYYY-MM-DD`
+
+Required: `from_date`, `to_date` (inclusive, IST document dates). One day = set both to the same date.
+
+Optional: `product_id`, `packaging_id`.
+
+Use this for the godown replenishment ledger table (date, particulars = **BoS party**, **movement** Purchase|Sale, **movement_detail** for bracket e.g. Godown transfer, **bill_number**, in/out kg+bags+value, running closing). Purchase = stock in (+), Sale = stock out (−). Godown transfer out at source = Sale; transfer in at destination = Purchase; both use the same `particulars` (party on the BoS). `sections[]` is one voucher book per SKU (`brand_id`, `brand_name` per section); `flat_lines[]` merges all SKUs with item + brand columns for unfiltered views. `voucher_type`/`voucher_number` mirror `movement`/`bill_number` (deprecated names).
+1
+---
+
+## 6b) Flow B2 — raw ledger (audit / FIFO detail)
 
 **GET** `/api/v1/replenishment/ledger?godown_id=<uuid>`
 
-Query: `product_id`, `source_type` (`purchase_inward` | `sales_dispatch` | `sale_return` | `adjustment` | `godown_transfer`), `from_date`, `to_date` (ISO), `page`, `limit`.
+Query: `product_id`, `source_type` (`purchase_inward` | `sales_dispatch` | `sale_return` | `adjustment` | `godown_transfer`), `from_date`, `to_date` (ISO or `YYYY-MM-DD`), `date_basis` (`document` default | `created_at`), `page`, `limit`.
 
-Each item: `quantity_change` (kg, signed), `packets_change` (kg / capacity, may be fractional), `stock_before`, `stock_after`, `source_type`, `source_id`, product name, packaging.
+**Date range (default `date_basis=document`):** Filters on business document date in **IST**, aligned with preview sales trend and GSTR-1:
+
+| `source_type` | Document date |
+|---------------|----------------|
+| `sales_dispatch`, `godown_transfer` | `invoice_dispatches.dispatch_date` (fallback: ledger `created_at` date in IST) |
+| `sale_return` | `credit_notes.credit_note_date` (same fallback) |
+| Other | Ledger `created_at` date in IST |
+
+`YYYY-MM-DD` `to_date` is **inclusive through end of that calendar day**. Use `date_basis=created_at` only if you need confirm-time filtering.
+
+Each item: `document_date` (`YYYY-MM-DD`), `quantity_change` (kg, signed), `packets_change` (kg / capacity, may be fractional), `stock_before`, `stock_after`, `source_type`, `source_id`, `created_at` (confirm time), `product_name`, `brand_id`, `brand_name` (`Unbranded` when missing), packaging.
 
 | `source_type` | Meaning at this godown |
 |---------------|------------------------|

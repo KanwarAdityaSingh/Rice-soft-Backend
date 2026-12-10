@@ -808,7 +808,6 @@ export class SalesSaudaService {
   > {
     const existing = await salesSaudaDAO.findById(id);
     if (!existing) throw new NotFoundError('Sales sauda not found');
-    if (existing.status !== 'draft') throw new ConflictError('Only draft sales sauda can be updated');
 
     const touchesMovement =
       data.movement_type !== undefined ||

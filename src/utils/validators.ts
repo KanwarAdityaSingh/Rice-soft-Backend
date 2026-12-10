@@ -2381,6 +2381,36 @@ export const replenishmentStockQuerySchema = Joi.object({
   brand_id: Joi.string().uuid().optional(),
 });
 
+export const replenishmentLedgerQuerySchema = Joi.object({
+  godown_id: Joi.string().uuid().required(),
+  product_id: Joi.string().uuid().optional(),
+  source_type: Joi.string()
+    .valid('purchase_inward', 'sales_dispatch', 'sale_return', 'adjustment', 'godown_transfer')
+    .optional(),
+  from_date: Joi.string().optional().empty(['', null]).isoDate(),
+  to_date: Joi.string().optional().empty(['', null]).isoDate(),
+  date_basis: Joi.string().valid('document', 'created_at').optional().default('document'),
+  page: Joi.number().integer().min(1).optional(),
+  limit: Joi.number().integer().min(1).max(200).optional(),
+});
+
+export const replenishmentStockVoucherQuerySchema = Joi.object({
+  godown_id: Joi.string().uuid().required(),
+  from_date: Joi.string().required().isoDate(),
+  to_date: Joi.string().required().isoDate(),
+  product_id: Joi.string().uuid().optional(),
+  packaging_id: Joi.string().uuid().optional(),
+}).custom((value, helpers) => {
+  const from = String(value.from_date).trim().slice(0, 10);
+  const to = String(value.to_date).trim().slice(0, 10);
+  if (from > to) {
+    return helpers.message({ custom: 'from_date must be on or before to_date' });
+  }
+  value.from_date = from;
+  value.to_date = to;
+  return value;
+});
+
 export const replaceTruckSizesSchema = Joi.object({
   sizes: Joi.array()
     .items(

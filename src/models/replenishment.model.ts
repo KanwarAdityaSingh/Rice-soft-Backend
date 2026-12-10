@@ -254,6 +254,8 @@ export interface ReplenishmentLedgerEntry {
   godown_id: string;
   product_id: string;
   product_name: string | null;
+  brand_id: string | null;
+  brand_name: string | null;
   packaging_id: string | null;
   holding_capacity: number | null;
   quantity_change: number;
@@ -265,6 +267,69 @@ export interface ReplenishmentLedgerEntry {
   reference_type: string | null;
   reference_id: string | null;
   batch_id: string | null;
+  /** Business date: BoS/transfer dispatch_date or credit_note_date (IST calendar day). */
+  document_date: string;
   created_at: string;
   created_by: string | null;
+}
+
+export interface ReplenishmentStockVoucherQtyValue {
+  quantity_kg: number;
+  quantity_bags: number;
+  value: number;
+}
+
+export type ReplenishmentStockMovement = 'Purchase' | 'Sale';
+
+export interface ReplenishmentStockVoucherLine {
+  row_type: 'opening' | 'movement';
+  date: string;
+  /** BoS / CN party (business name on the document). */
+  particulars: string;
+  /** Stock in (+) or out (−): Purchase = inward, Sale = outward. */
+  movement: ReplenishmentStockMovement | null;
+  /** UI bracket label, e.g. Godown transfer, Sale return, Dispatch cancel. */
+  movement_detail: string | null;
+  /** Bill of Supply or credit note number. */
+  bill_number: string | null;
+  /** @deprecated Use `movement`. */
+  voucher_type: string | null;
+  /** @deprecated Use `bill_number`. */
+  voucher_number: string | null;
+  inward: ReplenishmentStockVoucherQtyValue | null;
+  outward: ReplenishmentStockVoucherQtyValue | null;
+  closing: ReplenishmentStockVoucherQtyValue;
+  product_id?: string;
+  product_name?: string | null;
+  brand_id?: string | null;
+  brand_name?: string | null;
+  packaging_id?: string | null;
+  holding_capacity?: number | null;
+}
+
+export interface ReplenishmentStockVoucherSection {
+  product_id: string;
+  product_name: string | null;
+  brand_id: string | null;
+  brand_name: string | null;
+  packaging_id: string | null;
+  holding_capacity: number | null;
+  packet_type: string | null;
+  primary_unit_label: string;
+  alt_unit_label: string;
+  opening: ReplenishmentStockVoucherQtyValue;
+  lines: ReplenishmentStockVoucherLine[];
+  closing: ReplenishmentStockVoucherQtyValue;
+}
+
+export interface ReplenishmentStockVoucherResponse {
+  godown_id: string;
+  godown_name: string;
+  from_date: string;
+  to_date: string;
+  filter: { product_id: string | null; packaging_id: string | null };
+  /** One block per product+packaging (Tally stock item voucher). */
+  sections: ReplenishmentStockVoucherSection[];
+  /** All sections flattened with item columns — use when no product filter. */
+  flat_lines: ReplenishmentStockVoucherLine[];
 }

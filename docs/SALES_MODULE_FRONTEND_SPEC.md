@@ -49,7 +49,7 @@ All routes are under the base. `:id` denotes UUID path parameter.
 
 ### 3.1 Sales Sauda
 
-**Purpose:** A sales order (sauda) with a customer and line items (product, quantity, rate). Created as draft; can be updated until finalized; after finalize it becomes an order and gets an `order_number`.
+**Purpose:** A sales order (sauda) with a customer and line items (product, quantity, rate). Created as draft; can be updated in any status (`draft`, `order`, `cancelled`). **Finalize** (draft → `order`) assigns `order_number`.
 
 **Status:** `draft` | `order` | `cancelled`.
 

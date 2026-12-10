@@ -97,6 +97,7 @@ export class ReplenishmentService {
 
   async getStock(godownId: string, brandId?: string) {
     const godown = await godownService.assertActive(godownId);
+
     const [rows, brands] = await Promise.all([
       replenishmentDAO.getStock(godownId, brandId),
       replenishmentDAO.getStockBrandOptions(godownId),
@@ -149,6 +150,7 @@ export class ReplenishmentService {
     source_type?: InventoryLedgerSourceType;
     from_date?: string;
     to_date?: string;
+    date_basis?: 'document' | 'created_at';
     limit: number;
     offset: number;
   }) {

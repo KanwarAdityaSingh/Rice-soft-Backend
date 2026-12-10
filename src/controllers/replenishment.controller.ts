@@ -10,7 +10,10 @@ import {
   createReplenishmentPlanSchema,
   replaceTruckSizesSchema,
   replenishmentStockQuerySchema,
+  replenishmentLedgerQuerySchema,
+  replenishmentStockVoucherQuerySchema,
 } from '../utils/validators';
+import { replenishmentStockVoucherService } from '../services/replenishment-stock-voucher.service';
 import { ValidationError } from '../utils/errors';
 import type {
   CreateReplenishmentPlanDTO,
@@ -47,10 +50,22 @@ function actorId(req: AuthRequest): string | null {
   return req.user?.userId ?? null;
 }
 
-function parseGodownQuery(req: AuthRequest): string {
-  const raw = req.query.godown_id as string | undefined;
-  if (!raw) throw new ValidationError('godown_id is required');
-  return validate<string>(uuidSchema, raw);
+/** Calendar date YYYY-MM-DD in Asia/Kolkata. */
+function istCalendarDate(d = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);
+}
+
+function defaultStockVoucherQueryDates(query: Record<string, unknown>): Record<string, unknown> {
+  const from = query.from_date;
+  const to = query.to_date;
+  const hasFrom = from != null && String(from).trim() !== '';
+  const hasTo = to != null && String(to).trim() !== '';
+  if (hasFrom && hasTo) {
+    return query;
+  }
+  const today = istCalendarDate();
+  const monthStart = `${today.slice(0, 8)}01`;
+  return { ...query, from_date: monthStart, to_date: today };
 }
 
 export class ReplenishmentController {
@@ -94,18 +109,46 @@ export class ReplenishmentController {
     }
   }
 
+  async getStockVoucher(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
+    try {
+      const query = validate<{
+        godown_id: string;
+        from_date: string;
+        to_date: string;
+        product_id?: string;
+        packaging_id?: string;
+      }>(replenishmentStockVoucherQuerySchema, defaultStockVoucherQueryDates({ ...req.query }));
+      const data = await replenishmentStockVoucherService.getStockVoucher({
+        godown_id: query.godown_id,
+        from_date: query.from_date,
+        to_date: query.to_date,
+        product_id: query.product_id,
+        packaging_id: query.packaging_id,
+      });
+      return ResponseHandler.success(res, data);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async getLedger(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
     try {
-      const godownId = parseGodownQuery(req);
-      const productId = req.query.product_id as string | undefined;
-      if (productId) validate<string>(uuidSchema, productId);
+      const query = validate<{
+        godown_id: string;
+        product_id?: string;
+        source_type?: InventoryLedgerSourceType;
+        from_date?: string;
+        to_date?: string;
+        date_basis?: 'document' | 'created_at';
+      }>(replenishmentLedgerQuerySchema, { ...req.query, godown_id: req.query.godown_id });
       const { page, limit, offset } = parsePaginationQuery(req.query);
       const { rows, total } = await replenishmentService.getLedger({
-        godown_id: godownId,
-        product_id: productId,
-        source_type: req.query.source_type as InventoryLedgerSourceType | undefined,
-        from_date: req.query.from_date as string | undefined,
-        to_date: req.query.to_date as string | undefined,
+        godown_id: query.godown_id,
+        product_id: query.product_id,
+        source_type: query.source_type,
+        from_date: query.from_date,
+        to_date: query.to_date,
+        date_basis: query.date_basis,
         limit,
         offset,
       });

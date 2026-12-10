@@ -1,4 +1,5 @@
-GET /api/v1/replenishment/stock?godown_id={uuid}&brand_id={uuid optional}
+GET /api/v1/replenishment/stock?godown_id={uuid}
+Optional: brand_id
 
 Response data:
   godown_id, godown_name
@@ -21,3 +22,52 @@ UI:
   - Brand filter: use brands[]; on change reload with brand_id query param (totals/items reflect filter).
   - Show "Since {date}" or "{days_in_godown} days" per row.
   - Show bag per wt as bag_per_wt_kg (prefer when bag_per_wt_source=godown_transfer; tooltip if fallback).
+
+---
+
+GET /api/v1/replenishment/ledger?godown_id={uuid}
+
+Query: product_id, source_type, from_date, to_date (YYYY-MM-DD or ISO), date_basis (document default | created_at), page, limit.
+
+Date filter default (date_basis=document): invoice dispatch_date / credit_note_date (IST calendar day), not confirm timestamp.
+  - sales_dispatch, godown_transfer → Bill of Supply dispatch_date
+  - sale_return → credit_note_date
+  - YYYY-MM-DD to_date includes the full last day
+
+Each item includes document_date (YYYY-MM-DD), created_at (when movement was recorded), quantity_change (kg), packets_change, stock_before/after, source_type, source_id.
+
+For FY month pickers (e.g. April–May), use document basis; match the same calendar year as dispatch_date on invoices.
+
+---
+
+GET /api/v1/replenishment/ledger/stock-voucher?godown_id={uuid}&from_date=YYYY-MM-DD&to_date=YYYY-MM-DD
+
+Optional: product_id, packaging_id (narrow to one SKU / Tally “stock item”).
+
+Primary UI for godown ledger (Tally Stock Item Voucher layout). Dates = document_date (BoS dispatch_date / CN credit_note_date). No rate column; value = taxable line amount (BoS amount / CN taxable_amount), pro-rated by kg.
+
+Response:
+  godown_id, godown_name, from_date, to_date, filter: { product_id, packaging_id }
+  sections[]: brand_id, brand_name, product_id, product_name, packaging_id, opening, lines, closing
+  flat_lines[]: same row fields + brand_id, brand_name, product_*, packaging_id, holding_capacity
+  sections[] — one per product+packaging with non-zero opening on from_date and/or movement in range:
+    product_id, product_name, packaging_id, holding_capacity, packet_type
+    primary_unit_label: KG, alt_unit_label: BAG
+    opening: { quantity_kg, quantity_bags, value }
+    lines[]:
+      row_type: opening | movement
+      date, particulars — BoS/CN party (business name)
+      movement — Purchase (+, use inward) | Sale (−, use outward); null on opening row
+      movement_detail — bracket text: Godown transfer | Sale return | Sale | Dispatch cancel | …
+      bill_number — BoS or CN number (voucher_number is deprecated alias)
+      inward / outward / closing (kg, bags, value)
+      UI: show movement as "Purchase (Godown transfer)" using movement + movement_detail
+    closing — period end totals for that SKU
+  flat_lines[] — same rows as sections but every movement/opening row also has product_id, product_name, packaging_id (use for one table when no product filter)
+
+UI:
+  - Godown + date range required; product/pack optional.
+  - One product selected: render sections[0].lines only (hide item columns).
+  - No product: render flat_lines with Item column, or one section block per product.
+  - First row per section: Opening Balance (closing columns only populated like Tally).
+  - Do not use GET /replenishment/ledger for this screen unless you need raw FIFO audit rows.

@@ -10,6 +10,12 @@ import type {
   TruckSizeConfigInput,
 } from '../models/replenishment.model';
 import { quantityToKg, round3, packetsFromKg } from '../services/replenishment-engine';
+import { appendDateRangeConditions } from '../utils/analytics-date-filter';
+import {
+  REPLENISHMENT_LEDGER_DOCUMENT_DATE_SQL,
+  REPLENISHMENT_LEDGER_DOCUMENT_JOINS,
+  type ReplenishmentLedgerDateBasis,
+} from '../utils/replenishment-ledger-date';
 
 function toNum(v: string | number | null | undefined): number {
   if (v == null) return 0;
@@ -135,6 +141,13 @@ export class ReplenishmentDAO {
       transfer_bag_per_wt_kg:
         r.transfer_bag_per_wt_kg != null ? toNum(r.transfer_bag_per_wt_kg) : null,
     }));
+  }
+
+  async getProductIdsForBrand(brandId: string): Promise<Set<string>> {
+    const result = await db.query<{ id: string }>(`SELECT id FROM products WHERE brand_id = $1`, [
+      brandId,
+    ]);
+    return new Set(result.rows.map((r) => r.id));
   }
 
   async getStockBrandOptions(godownId: string): Promise<ReplenishmentStockBrandOption[]> {
@@ -322,10 +335,15 @@ export class ReplenishmentDAO {
       source_type?: InventoryLedgerSourceType;
       from_date?: string;
       to_date?: string;
+      date_basis?: ReplenishmentLedgerDateBasis;
       limit: number;
       offset: number;
     }
   ): Promise<{ rows: ReplenishmentLedgerEntry[]; total: number }> {
+    const dateBasis: ReplenishmentLedgerDateBasis = filters.date_basis ?? 'document';
+    const dateColumn =
+      dateBasis === 'created_at' ? 'il.created_at' : `(${REPLENISHMENT_LEDGER_DOCUMENT_DATE_SQL})`;
+
     let where = ' WHERE il.godown_id = $1';
     const params: unknown[] = [filters.godown_id];
     let n = 2;
@@ -337,26 +355,33 @@ export class ReplenishmentDAO {
       where += ` AND il.source_type = $${n++}`;
       params.push(filters.source_type);
     }
-    if (filters.from_date) {
-      where += ` AND il.created_at >= $${n++}::timestamptz`;
-      params.push(filters.from_date);
-    }
-    if (filters.to_date) {
-      where += ` AND il.created_at <= $${n++}::timestamptz`;
-      params.push(filters.to_date);
+    const dateConditions: string[] = [];
+    appendDateRangeConditions(dateConditions, params, dateColumn, filters.from_date, filters.to_date);
+    if (dateConditions.length) {
+      where += ` AND ${dateConditions.join(' AND ')}`;
     }
 
+    const ledgerJoins = REPLENISHMENT_LEDGER_DOCUMENT_JOINS;
+    const documentDateSelect = `TO_CHAR((${REPLENISHMENT_LEDGER_DOCUMENT_DATE_SQL}), 'YYYY-MM-DD') AS document_date`;
+
     const countResult = await db.query<{ count: string }>(
-      `SELECT COUNT(*)::text AS count FROM inventory_ledger il${where}`,
+      `SELECT COUNT(*)::text AS count FROM inventory_ledger il${ledgerJoins}${where}`,
       params
     );
     const total = parseInt(countResult.rows[0]?.count ?? '0', 10);
+
+    const orderBy =
+      dateBasis === 'created_at'
+        ? 'il.created_at DESC'
+        : `(${REPLENISHMENT_LEDGER_DOCUMENT_DATE_SQL}) DESC, il.created_at DESC`;
 
     const result = await db.query<{
       id: string;
       godown_id: string;
       product_id: string;
       product_name: string | null;
+      brand_id: string | null;
+      brand_name: string | null;
       packaging_id: string | null;
       holding_capacity: string | number | null;
       quantity_change: string | number;
@@ -367,19 +392,25 @@ export class ReplenishmentDAO {
       reference_type: string | null;
       reference_id: string | null;
       batch_id: string | null;
+      document_date: string;
       created_at: Date;
       created_by: string | null;
     }>(
       `SELECT il.id, il.godown_id, il.product_id, p.name AS product_name,
+              p.brand_id,
+              COALESCE(NULLIF(TRIM(COALESCE(b.name, p.brand::text, '')), ''), 'Unbranded') AS brand_name,
               il.packaging_id, pkg.holding_capacity, il.quantity_change,
               il.source_type, il.source_id, il.stock_before, il.stock_after,
               il.reference_type, il.reference_id, il.batch_id,
+              ${documentDateSelect},
               il.created_at, il.created_by
        FROM inventory_ledger il
+       ${ledgerJoins}
        LEFT JOIN products p ON p.id = il.product_id
+       LEFT JOIN brands b ON b.id = p.brand_id
        LEFT JOIN packaging pkg ON pkg.id = il.packaging_id
        ${where}
-       ORDER BY il.created_at DESC
+       ORDER BY ${orderBy}
        LIMIT $${n++} OFFSET $${n}`,
       [...params, filters.limit, filters.offset]
     );
@@ -392,6 +423,8 @@ export class ReplenishmentDAO {
         godown_id: r.godown_id,
         product_id: r.product_id,
         product_name: r.product_name,
+        brand_id: r.brand_id,
+        brand_name: r.brand_name,
         packaging_id: r.packaging_id,
         holding_capacity: cap,
         quantity_change: kg,
@@ -403,6 +436,7 @@ export class ReplenishmentDAO {
         reference_type: r.reference_type,
         reference_id: r.reference_id,
         batch_id: r.batch_id,
+        document_date: r.document_date,
         created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
         created_by: r.created_by,
       };
