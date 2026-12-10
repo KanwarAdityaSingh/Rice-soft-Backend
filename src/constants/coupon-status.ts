@@ -17,6 +17,13 @@ export const REDEMPTION_PAYOUT_STATUSES = ['pending', 'paid'] as const;
 
 export type RedemptionPayoutStatus = (typeof REDEMPTION_PAYOUT_STATUSES)[number];
 
+export const REDEMPTION_CHANNELS = ['consumer', 'distributor'] as const;
+
+export type RedemptionChannel = (typeof REDEMPTION_CHANNELS)[number];
+
+/** Max coupons per distributor redeem confirm request */
+export const MAX_DISTRIBUTOR_REDEEM_COUPONS = 100;
+
 export const REDEMPTION_PAID_VIA = ['manual', 'cashfree', 'razorpay'] as const;
 
 export type RedemptionPaidVia = (typeof REDEMPTION_PAID_VIA)[number];

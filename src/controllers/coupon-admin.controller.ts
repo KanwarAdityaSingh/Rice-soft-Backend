@@ -314,6 +314,7 @@ export class CouponAdminController {
   async getAllRedemptions(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
     try {
       const query = validate<{
+        redemptionChannel?: 'consumer' | 'distributor';
         payoutStatus?: 'pending' | 'paid';
         batchId?: string;
         phone?: string;
@@ -327,6 +328,7 @@ export class CouponAdminController {
       }>(redemptionListQuerySchema, req.query);
       const result = await couponAdminService.getRedemptions({
         ...query,
+        redemptionChannel: query.redemptionChannel ?? 'consumer',
         search: parseSearchQuery(query),
       });
       return ResponseHandler.success(res, result);

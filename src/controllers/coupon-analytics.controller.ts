@@ -18,6 +18,17 @@ export class CouponAnalyticsController {
     }
   }
 
+  async getDistributorOverview(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
+    try {
+      const fromDate = req.query.fromDate as string | undefined;
+      const toDate = req.query.toDate as string | undefined;
+      const result = await couponAnalyticsService.getDistributorOverview(fromDate, toDate);
+      return ResponseHandler.success(res, result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async getBatchPerformance(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
     try {
       const query = validate<{
@@ -37,7 +48,14 @@ export class CouponAnalyticsController {
       const fromDate = req.query.fromDate as string | undefined;
       const toDate = req.query.toDate as string | undefined;
       const granularity = (req.query.granularity as 'day' | 'week' | 'month') ?? 'day';
-      const result = await couponAnalyticsService.getRedemptionTrends(fromDate, toDate, granularity);
+      const channel =
+        req.query.channel === 'distributor' ? 'distributor' : ('consumer' as const);
+      const result = await couponAnalyticsService.getRedemptionTrends(
+        fromDate,
+        toDate,
+        granularity,
+        channel
+      );
       return ResponseHandler.success(res, result);
     } catch (error) {
       next(error);

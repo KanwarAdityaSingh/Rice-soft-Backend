@@ -21,17 +21,17 @@ export class CouponAnalyticsService {
         COALESCE(SUM(total_amount_paise), 0)::bigint AS total_amount_paise,
         COALESCE(SUM(bonus_amount_paise), 0)::bigint AS bonus_amount_paise
       FROM redemptions r
-      WHERE 1=1 ${dateFilter.clause}
+      WHERE r.redemption_channel = 'consumer' ${dateFilter.clause}
     `,
       dateFilter.params
     );
 
     const payoutStats = await db.query(`
       SELECT
-        COUNT(*) FILTER (WHERE payout_status = 'pending')::int AS pending_count,
-        COALESCE(SUM(total_amount_paise) FILTER (WHERE payout_status = 'pending'), 0)::bigint AS pending_amount_paise,
-        COUNT(*) FILTER (WHERE payout_status = 'paid')::int AS paid_count,
-        COALESCE(SUM(total_amount_paise) FILTER (WHERE payout_status = 'paid'), 0)::bigint AS paid_amount_paise
+        COUNT(*) FILTER (WHERE payout_status = 'pending' AND redemption_channel = 'consumer')::int AS pending_count,
+        COALESCE(SUM(total_amount_paise) FILTER (WHERE payout_status = 'pending' AND redemption_channel = 'consumer'), 0)::bigint AS pending_amount_paise,
+        COUNT(*) FILTER (WHERE payout_status = 'paid' AND redemption_channel = 'consumer')::int AS paid_count,
+        COALESCE(SUM(total_amount_paise) FILTER (WHERE payout_status = 'paid' AND redemption_channel = 'consumer'), 0)::bigint AS paid_amount_paise
       FROM redemptions
     `);
 
@@ -128,9 +128,15 @@ export class CouponAnalyticsService {
     };
   }
 
-  async getRedemptionTrends(fromDate?: string, toDate?: string, granularity: 'day' | 'week' | 'month' = 'day') {
+  async getRedemptionTrends(
+    fromDate?: string,
+    toDate?: string,
+    granularity: 'day' | 'week' | 'month' = 'day',
+    channel: 'consumer' | 'distributor' = 'consumer'
+  ) {
     const trunc = granularity === 'week' ? 'week' : granularity === 'month' ? 'month' : 'day';
     const dateFilter = buildDateRangeClause('created_at', fromDate, toDate);
+    const channelIdx = dateFilter.params.length + 1;
 
     const result = await db.query(
       `
@@ -139,11 +145,11 @@ export class CouponAnalyticsService {
         COUNT(*)::int AS redemption_count,
         COALESCE(SUM(total_amount_paise), 0)::bigint AS total_amount_paise
       FROM redemptions
-      WHERE 1=1 ${dateFilter.clause}
+      WHERE redemption_channel = $${channelIdx} ${dateFilter.clause}
       GROUP BY 1
       ORDER BY 1 ASC
     `,
-      dateFilter.params
+      [...dateFilter.params, channel]
     );
 
     return {
@@ -152,6 +158,45 @@ export class CouponAnalyticsService {
         redemptionCount: Number(row.redemption_count),
         totalAmountPaise: Number(row.total_amount_paise),
       })),
+    };
+  }
+
+  async getDistributorOverview(fromDate?: string, toDate?: string) {
+    const dateFilter = buildDateRangeClause('r.created_at', fromDate, toDate);
+
+    const redemptionStats = await db.query(
+      `
+      SELECT
+        COUNT(*)::int AS total_count,
+        COALESCE(SUM(total_amount_paise), 0)::bigint AS total_amount_paise,
+        COALESCE(SUM(bonus_amount_paise), 0)::bigint AS bonus_amount_paise
+      FROM redemptions r
+      WHERE r.redemption_channel = 'distributor' ${dateFilter.clause}
+    `,
+      dateFilter.params
+    );
+
+    const payoutStats = await db.query(`
+      SELECT
+        COUNT(*) FILTER (WHERE payout_status = 'pending' AND redemption_channel = 'distributor')::int AS pending_count,
+        COALESCE(SUM(total_amount_paise) FILTER (WHERE payout_status = 'pending' AND redemption_channel = 'distributor'), 0)::bigint AS pending_amount_paise,
+        COUNT(*) FILTER (WHERE payout_status = 'paid' AND redemption_channel = 'distributor')::int AS paid_count,
+        COALESCE(SUM(total_amount_paise) FILTER (WHERE payout_status = 'paid' AND redemption_channel = 'distributor'), 0)::bigint AS paid_amount_paise
+      FROM redemptions
+    `);
+
+    return {
+      redemptions: {
+        totalCount: Number(redemptionStats.rows[0].total_count),
+        totalAmountPaise: Number(redemptionStats.rows[0].total_amount_paise),
+        bonusAmountPaise: Number(redemptionStats.rows[0].bonus_amount_paise),
+      },
+      payouts: {
+        pendingCount: Number(payoutStats.rows[0].pending_count),
+        pendingAmountPaise: Number(payoutStats.rows[0].pending_amount_paise),
+        paidCount: Number(payoutStats.rows[0].paid_count),
+        paidAmountPaise: Number(payoutStats.rows[0].paid_amount_paise),
+      },
     };
   }
 

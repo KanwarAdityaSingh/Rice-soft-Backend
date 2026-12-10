@@ -26,6 +26,9 @@ export class CouponPayoutService {
     if (redemption.payout_status === 'paid') {
       throw new BadRequestError('Redemption is already paid');
     }
+    if (redemption.redemption_channel === 'distributor') {
+      throw new BadRequestError('Distributor redemptions are settled at redeem time');
+    }
 
     const updated = await this.redemptionDAO.markPaid(redemptionId, {
       payment_reference: data.payment_reference,

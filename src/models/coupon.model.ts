@@ -1,4 +1,4 @@
-import type { CouponBatchStatus, CouponStatus, PayoutAttemptStatus, PayoutWebhookStatus, PromotionRuleType, RedemptionPaidVia, RedemptionPayoutStatus } from '../constants/coupon-status';
+import type { CouponBatchStatus, CouponStatus, PayoutAttemptStatus, PayoutWebhookStatus, PromotionRuleType, RedemptionChannel, RedemptionPaidVia, RedemptionPayoutStatus } from '../constants/coupon-status';
 import type { PromotionRuleRewardInput } from '../constants/promotion-rewards';
 import type { EntityKycVerificationDetails } from './kyc-verification.model';
 
@@ -90,6 +90,9 @@ export interface Redemption {
   idempotency_key: string;
   redeemed_ip: string | null;
   redeemed_user_agent: string | null;
+  redemption_channel: RedemptionChannel;
+  invoice_dispatch_id: string | null;
+  party_name_snapshot: string | null;
   created_at: Date;
 }
 

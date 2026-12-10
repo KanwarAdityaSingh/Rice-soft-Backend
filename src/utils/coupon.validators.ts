@@ -364,10 +364,61 @@ export const invoiceAllotmentSummaryQuerySchema = Joi.object({
 });
 
 export const redemptionListQuerySchema = Joi.object({
+  redemptionChannel: Joi.string().valid('consumer', 'distributor').optional(),
   payoutStatus: Joi.string().valid('pending', 'paid').optional(),
   batchId: Joi.string().uuid().optional(),
   phone: Joi.string().optional(),
   code: couponCodeSchema.optional(),
+  search: Joi.string().trim().max(200).optional().allow(''),
+  q: Joi.string().trim().max(200).optional().allow(''),
+  fromDate: analyticsDateQuerySchema,
+  toDate: analyticsDateQuerySchema,
+  page: Joi.number().integer().min(1).optional(),
+  limit: Joi.number().integer().min(1).max(200).optional(),
+});
+
+/** Distributor invoice redeem — selection (required mode; max 100 coupons total). */
+export const distributorRedeemSelectionSchema = Joi.object({
+  mode: Joi.string().valid('next_available', 'serial_range', 'serial_ranges').required(),
+  count: Joi.when('mode', {
+    is: 'next_available',
+    then: Joi.number().integer().min(1).max(100).required(),
+    otherwise: Joi.forbidden(),
+  }),
+  from_serial: Joi.when('mode', {
+    is: 'serial_range',
+    then: Joi.string().trim().required().max(64),
+    otherwise: Joi.forbidden(),
+  }),
+  to_serial: Joi.when('mode', {
+    is: 'serial_range',
+    then: Joi.string().trim().required().max(64),
+    otherwise: Joi.forbidden(),
+  }),
+  ranges: Joi.when('mode', {
+    is: 'serial_ranges',
+    then: Joi.array().items(serialRangeItemSchema).min(1).max(20).required(),
+    otherwise: Joi.forbidden(),
+  }),
+});
+
+export const distributorRedeemPreviewSchema = Joi.object({
+  invoice_dispatch_id: Joi.string().uuid().required(),
+  selection: distributorRedeemSelectionSchema.required(),
+});
+
+export const distributorRedeemConfirmSchema = distributorRedeemPreviewSchema.keys({
+  idempotency_key: Joi.string().required().max(64),
+});
+
+export const distributorRedeemInvoiceListQuerySchema = Joi.object({
+  search: Joi.string().trim().max(200).optional().allow(''),
+  q: Joi.string().trim().max(200).optional().allow(''),
+  page: Joi.number().integer().min(1).optional(),
+  limit: Joi.number().integer().min(1).max(200).optional(),
+});
+
+export const distributorSettlementListQuerySchema = Joi.object({
   search: Joi.string().trim().max(200).optional().allow(''),
   q: Joi.string().trim().max(200).optional().allow(''),
   fromDate: analyticsDateQuerySchema,

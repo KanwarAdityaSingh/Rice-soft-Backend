@@ -99,13 +99,13 @@ export class ReplenishmentDAO {
                 INNER JOIN sales_saudas ss ON ss.id = d.sales_sauda_id
                   AND ss.movement_type = 'godown_transfer'
                 INNER JOIN invoice_dispatch_lines idl ON idl.invoice_dispatch_id = d.id
-                  AND idl.product_id = p.id
+                  AND idl.product_id = fgi.product_id
                   AND idl.packaging_id IS NOT DISTINCT FROM fgi.packaging_id
                 LEFT JOIN sales_sauda_lines ssl ON ssl.id = idl.sales_sauda_line_id
                 WHERE il.godown_id = $1
                   AND il.source_type = 'godown_transfer'
                   AND il.quantity_change > 0
-                  AND il.product_id = p.id
+                  AND il.product_id = fgi.product_id
                   AND il.packaging_id IS NOT DISTINCT FROM fgi.packaging_id
                 ORDER BY il.created_at DESC
                 LIMIT 1

@@ -60,7 +60,10 @@ export interface Gstr1Meta {
   returnMonth: string;
   returnYearFy: string;
   confirmedDispatchCount: number;
+  /** Posted credit notes dated in this return month */
+  postedCreditNoteCount: number;
   documentCount: number;
+  creditNoteDocumentCount: number;
 }
 
 export interface Gstr1Package {
@@ -74,4 +77,5 @@ export interface Gstr1DispatchRow {
   status: 'confirmed' | 'cancelled';
   internal_invoice_number: string;
   dispatch_date: string | null;
+  is_godown_transfer: boolean;
 }

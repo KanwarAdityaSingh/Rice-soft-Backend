@@ -154,7 +154,12 @@ export class CouponAdminService {
   }
 
   async getPendingPayouts(page = 1, limit = 50) {
-    return this.getRedemptions({ payoutStatus: 'pending', page, limit });
+    return this.getRedemptions({
+      payoutStatus: 'pending',
+      redemptionChannel: 'consumer',
+      page,
+      limit,
+    });
   }
 
   async getRedemptionById(id: string) {

@@ -20,7 +20,8 @@ Query:
 Response data:
   meta: {
     gstin, calendarMonth, returnMonth, returnYearFy,
-    confirmedDispatchCount, documentCount
+    confirmedDispatchCount, postedCreditNoteCount,
+    documentCount, creditNoteDocumentCount
   }
   summaries: {
     exemp: { title, rows: [{ description, nilRated, exempted, nonGst }] }  // 4 rows
@@ -36,9 +37,12 @@ HSN row fields: hsn, description, uqc, totalQuantity, totalValue, rate, taxableV
 Amounts and quantities in exemp + HSN rows are strings with two decimals (e.g. "12124189.00").
 Display as-is or parse with parseFloat. Document counts (docs.totalNumber, cancelled) stay integers.
 
-Data source: confirmed Bill of Supply dispatches (invoice_dispatches + loadSalesDocumentContext).
-Not PDF OCR. Excludes godown transfers (to_godown_id). Drafts excluded from totals; docs includes
-confirmed + cancelled with internal_invoice_number.
+Data source:
+  - Bills: confirmed dispatches (sales + godown-to-godown when to_godown_id set), same godown GSTIN
+  - Credit notes: posted in return month; subtract from exemp + HSN (see credit_note_date)
+Not PDF OCR. Drafts excluded from totals; docs includes bills (confirmed + cancelled) and credit
+notes (posted + cancelled). New credit notes on transfers may be blocked in CMS; existing posted
+CNs on transfer invoices still appear in GSTR-1 when dated in the month.
 
 3) Drill-down (info button on summary sections)
 ------------------------------------------------
@@ -54,14 +58,23 @@ Response data:
   meta: { gstin, calendarMonth, filter: { section, exemp_bucket, hsn }, totalMatching }
   dispatches: [
     {
-      invoice_dispatch_id, internal_invoice_number, dispatch_date, status,
+      source: "bill_of_supply" | "credit_note",
+      is_godown_transfer,
+      invoice_dispatch_id,
+      credit_note_id,   // null for bills
+      document_number,  // bill internal number OR credit note number
+      internal_invoice_number,  // underlying sales invoice (both sources)
+      credit_note_number,       // null for bills
+      dispatch_date, document_date,
+      status,  // confirmed | cancelled | posted
       sales_sauda_id, godown_name, party_name, buyer_gstin, seller_gstin,
       supply_channel: "b2b" | "b2c" | null,
       exemp_bucket, inter_state_supply,
-      invoice_value, exempt_value, taxable_value  (decimal strings),
+      invoice_value, exempt_value, taxable_value  (decimal strings; CN shows credit amounts),
+      reduces_gstr1_totals,  // true for posted credit notes
       counts_toward: { exemp, hsn_b2b, hsn_b2c, docs },
       lines: [ { description, hsn, gstrHsn, uqc, quantity, totalValue, ... } ],
-      skip_reason  // null if included in totals; set if load failed or GSTIN mismatch
+      skip_reason
     }
   ]
 
@@ -69,11 +82,10 @@ UI wiring:
   - B2B HSN table (i): section=hsn_b2b&hsn=<row HSN>
   - B2C HSN table (i): section=hsn_b2c&hsn=<row HSN>
   - Exemp row (i): section=exemp&exemp_bucket=inter_registered (etc.)
-  - Docs (i): section=docs (includes cancelled; values null on cancelled rows)
-  Link each row to invoice dispatch detail: /sales/invoice-dispatches/:invoice_dispatch_id
-
-4) Export Excel
----------------
+  - Docs (i): section=docs (includes cancelled bills + CN; values null on cancelled rows)
+  Details UI: show source column (Bill of supply / Credit note).
+  Link bill rows: /sales/invoice-dispatches/:invoice_dispatch_id
+  Link CN rows: /sales/credit-notes/:credit_note_id (or your CN route)
 GET /api/v1/gst-r1/export?gstin=...&month=...
 
 Same query as preview. Returns application/vnd.openxmlformats-officedocument.spreadsheetml.sheet

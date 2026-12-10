@@ -1,0 +1,46 @@
+Distributor coupon redeem (invoice-scoped) — frontend guide
+Base: /api/v1/coupons/admin/distributorRedeem  (admin JWT)
+
+Separate from consumer programme:
+  - Public: /coupons/public/redeemCoupon
+  - Consumer CMS: getAllRedemptions?redemptionChannel=consumer (default), pending payouts, redeemers
+  - Analytics consumer: /coupons/analytics/getOverview, getRedemptionTrends?channel=consumer
+  - Distributor analytics: /coupons/analytics/getDistributorOverview, getRedemptionTrends?channel=distributor
+
+Purpose
+  Redeem coupons that were allotted on a confirmed sales invoice, for that invoice party (distributor).
+  No phone, no redeemer row, no promotion bonus, paid immediately with shared BULK-YYYY-MM-DD-NNNN ref.
+
+Flow
+  1. GET /invoices — worklist (redeemable_coupon_count > 0)
+  2. GET /candidates?invoice_dispatch_id= — all allotted linked coupons on that invoice
+  3. POST /preview — { invoice_dispatch_id, selection }
+  4. POST /confirm — same + idempotency_key (UUID)
+
+Selection (required mode, max 100 coupons total)
+  next_available + count — may span multiple batches on one invoice
+  serial_range + from_serial + to_serial — one batch only (endpoints must be on this invoice)
+  serial_ranges + ranges[] — multiple disjoint ranges (e.g. one batch each); use when invoice has >1 batch
+
+POST /preview & /confirm body
+  {
+    "invoice_dispatch_id": "<uuid>",
+    "selection": { "mode": "serial_range", "from_serial": "...", "to_serial": "..." }
+  }
+  confirm adds: "idempotency_key": "<uuid>"
+
+Confirm response highlights
+  party_name, internal_invoice_number (read-only from invoice)
+  bulk_payment_reference, payout_status: "paid"
+  redemptions[]: redemptionId, publicRef, code, totalAmountPaise
+
+Settlement history
+  GET /settlements — grouped by BULK ref + invoice
+  GET /settlements/:bulkPaymentReference — header + line items
+
+Consumer redemptions list
+  GET /coupons/admin/getAllRedemptions?redemptionChannel=distributor
+  (default redemptionChannel=consumer for existing UI)
+
+Migration
+  Run 234_coupon_distributor_redeem.sql

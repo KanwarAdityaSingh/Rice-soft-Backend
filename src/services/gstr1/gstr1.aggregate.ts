@@ -2,6 +2,8 @@ import { appConfig } from '../../config/app.config';
 import { isRegisteredGstin } from '../../constants/gst-state-codes';
 import { LOT_SALE_HSN_CODE } from '../../constants/sales-lot-sale';
 import type { SalesDocumentContext } from '../masters-india-sales-document.service';
+import type { Gstr1LineItem } from './gstr1.contributions';
+import { lineItemsFromSalesContext } from './gstr1.contributions';
 import type { Gstr1ExempRow, Gstr1HsnRow } from './gstr1.types';
 
 const HSN_COLUMNS = [
@@ -85,39 +87,44 @@ export class HsnAggregator {
     return `${hsn}|${uqc}|${rate}`;
   }
 
-  addFromContext(ctx: SalesDocumentContext, b2b: boolean): void {
+  addFromContext(ctx: SalesDocumentContext, b2b: boolean, multiplier = 1): void {
     const buyerIsB2b = isRegisteredGstin(ctx.buyerGstin);
     if (buyerIsB2b !== b2b) return;
+    this.addLineItems(lineItemsFromSalesContext(ctx), multiplier);
+  }
 
-    for (const row of ctx.itemRows) {
-
+  /** multiplier 1 = bill of supply; −1 = credit note subtraction */
+  addLineItems(lines: Gstr1LineItem[], multiplier = 1): void {
+    const m = multiplier;
+    for (const row of lines) {
       const hsn = normalizeGstrHsn(row.hsn);
       const uqc = mapUqcForGstr(row.unit);
       const rate = round2(row.gstPercent);
       const k = this.key(hsn, uqc, rate);
       const existing = this.map.get(k);
-      const taxable = round2(row.taxableAmount);
-      const totalValue = round2(row.totalItemValue);
+      const taxable = round2(row.taxableAmount * m);
+      const totalValue = round2(row.totalItemValue * m);
+      const qty = row.quantity * m;
       if (existing) {
         existing.descriptions.push(row.description);
-        existing.qty += row.quantity;
+        existing.qty += qty;
         existing.totalValue += totalValue;
         existing.taxable += taxable;
-        existing.igst += round2(row.igstAmount);
-        existing.cgst += round2(row.cgstAmount);
-        existing.sgst += round2(row.sgstAmount);
+        existing.igst += round2(row.igstAmount * m);
+        existing.cgst += round2(row.cgstAmount * m);
+        existing.sgst += round2(row.sgstAmount * m);
       } else {
         this.map.set(k, {
           hsn,
           descriptions: [row.description],
           uqc,
           rate,
-          qty: row.quantity,
+          qty,
           totalValue,
           taxable,
-          igst: round2(row.igstAmount),
-          cgst: round2(row.cgstAmount),
-          sgst: round2(row.sgstAmount),
+          igst: round2(row.igstAmount * m),
+          cgst: round2(row.cgstAmount * m),
+          sgst: round2(row.sgstAmount * m),
         });
       }
     }

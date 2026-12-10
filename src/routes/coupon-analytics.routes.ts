@@ -7,6 +7,10 @@ const router = Router();
 router.use(authenticate);
 
 router.get('/getOverview', couponAnalyticsController.getOverview.bind(couponAnalyticsController));
+router.get(
+  '/getDistributorOverview',
+  couponAnalyticsController.getDistributorOverview.bind(couponAnalyticsController)
+);
 router.get('/getBatchPerformance', couponAnalyticsController.getBatchPerformance.bind(couponAnalyticsController));
 router.get('/getRedemptionTrends', couponAnalyticsController.getRedemptionTrends.bind(couponAnalyticsController));
 router.get('/getPayoutSummary', couponAnalyticsController.getPayoutSummary.bind(couponAnalyticsController));

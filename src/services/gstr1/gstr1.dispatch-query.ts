@@ -1,7 +1,7 @@
 import { db } from '../../database/connection';
 import type { Gstr1DispatchRow } from './gstr1.types';
 
-function monthBoundsIst(calendarMonth: string): { start: string; end: string } {
+export function monthBoundsIst(calendarMonth: string): { start: string; end: string } {
   const [y, m] = calendarMonth.split('-').map((x) => parseInt(x, 10));
   if (!y || !m || m < 1 || m > 12) {
     throw new Error(`Invalid calendar month: ${calendarMonth}`);
@@ -35,18 +35,18 @@ export async function findDispatchesForGstr1(
   const { start, end } = monthBoundsIst(calendarMonth);
 
   const result = await db.query<Gstr1DispatchRow>(
-    `SELECT
+    `     SELECT
        d.id,
        d.status,
        d.internal_invoice_number,
        TO_CHAR(
          COALESCE(d.dispatch_date, (d.created_at AT TIME ZONE 'Asia/Kolkata')::date),
          'YYYY-MM-DD'
-       ) AS dispatch_date
+       ) AS dispatch_date,
+       (d.to_godown_id IS NOT NULL) AS is_godown_transfer
      FROM invoice_dispatches d
      INNER JOIN godowns g ON g.id = d.godown_id
      WHERE UPPER(TRIM(g.gst_number)) = $1
-       AND d.to_godown_id IS NULL
        AND d.internal_invoice_number IS NOT NULL
        AND TRIM(d.internal_invoice_number) <> ''
        AND d.status IN ('confirmed', 'cancelled')

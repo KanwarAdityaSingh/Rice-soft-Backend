@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { appConfig } from '../config/app.config';
 import {
   COUPON_BATCH_SERIES_PAD,
@@ -182,4 +183,22 @@ export function buildPayoutDetails(fields: {
     return null;
   }
   return { upi_vpa, bank };
+}
+
+/** Format BULK-YYYY-MM-DD-NNNN (IST date) for distributor settle runs. */
+export function formatDistributorBulkPaymentReference(redeemDateIso: string, seq: number): string {
+  return `BULK-${redeemDateIso}-${String(seq).padStart(4, '0')}`;
+}
+
+/**
+ * One confirm request creates N redemption rows; each needs a unique idempotency_key
+ * within VARCHAR(64). Raw `confirmKey:couponId` is 73 chars (two UUIDs).
+ */
+export function distributorRedemptionIdempotencyKey(
+  confirmIdempotencyKey: string,
+  couponId: string
+): string {
+  return createHash('sha256')
+    .update(`distributor-redeem\0${confirmIdempotencyKey}\0${couponId}`)
+    .digest('hex');
 }

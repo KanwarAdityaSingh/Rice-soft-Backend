@@ -1,7 +1,11 @@
 import { PoolClient } from 'pg';
 import { db } from '../database/connection';
 import { Redemption } from '../models/coupon.model';
-import type { RedemptionPaidVia, RedemptionPayoutStatus } from '../constants/coupon-status';
+import type {
+  RedemptionChannel,
+  RedemptionPaidVia,
+  RedemptionPayoutStatus,
+} from '../constants/coupon-status';
 import { appendDateRangeConditions } from '../utils/analytics-date-filter';
 import { buildNormalizedSearchClause } from '../utils/search';
 
@@ -19,6 +23,22 @@ export interface CreateRedemptionInput {
   payout_account_number?: string | null;
   payout_ifsc?: string | null;
   payout_bank_name?: string | null;
+  idempotency_key: string;
+  redeemed_ip?: string | null;
+  redeemed_user_agent?: string | null;
+}
+
+export interface CreateDistributorPaidRedemptionInput {
+  public_ref: string;
+  coupon_id: string;
+  coupon_batch_id: string;
+  code: string;
+  base_amount_paise: number;
+  total_amount_paise: number;
+  invoice_dispatch_id: string;
+  party_name_snapshot: string;
+  payment_reference: string;
+  paid_by?: string | null;
   idempotency_key: string;
   redeemed_ip?: string | null;
   redeemed_user_agent?: string | null;
@@ -56,9 +76,9 @@ export class RedemptionDAO {
         base_amount_paise, bonus_amount_paise, total_amount_paise,
         payout_upi_vpa, payout_account_holder_name, payout_account_number, payout_ifsc,
         payout_bank_name,
-        idempotency_key, redeemed_ip, redeemed_user_agent, payout_status
+        idempotency_key, redeemed_ip, redeemed_user_agent, payout_status, redemption_channel
       )
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'pending')
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'pending','consumer')
       RETURNING *
     `;
     const values = [
@@ -78,6 +98,48 @@ export class RedemptionDAO {
       data.idempotency_key,
       data.redeemed_ip ?? null,
       data.redeemed_user_agent ?? null,
+    ];
+    const result = await client.query<Redemption>(query, values);
+    return result.rows[0];
+  }
+
+  async createDistributorPaid(
+    data: CreateDistributorPaidRedemptionInput,
+    client: PoolClient
+  ): Promise<Redemption> {
+    const query = `
+      INSERT INTO redemptions (
+        public_ref, coupon_id, redeemer_id, coupon_batch_id, code,
+        base_amount_paise, bonus_amount_paise, total_amount_paise,
+        payout_upi_vpa, payout_account_holder_name, payout_account_number, payout_ifsc,
+        payout_bank_name,
+        idempotency_key, redeemed_ip, redeemed_user_agent,
+        payout_status, paid_at, paid_via, payment_reference, paid_by,
+        redemption_channel, invoice_dispatch_id, party_name_snapshot
+      )
+      VALUES (
+        $1,$2,NULL,$3,$4,$5,0,$6,
+        NULL,NULL,NULL,NULL,NULL,
+        $7,$8,$9,
+        'paid',NOW(),'manual',$10,$11,
+        'distributor',$12,$13
+      )
+      RETURNING *
+    `;
+    const values = [
+      data.public_ref,
+      data.coupon_id,
+      data.coupon_batch_id,
+      data.code,
+      data.base_amount_paise,
+      data.total_amount_paise,
+      data.idempotency_key,
+      data.redeemed_ip ?? null,
+      data.redeemed_user_agent ?? null,
+      data.payment_reference,
+      data.paid_by ?? null,
+      data.invoice_dispatch_id,
+      data.party_name_snapshot,
     ];
     const result = await client.query<Redemption>(query, values);
     return result.rows[0];
@@ -120,6 +182,7 @@ export class RedemptionDAO {
   }
 
   async findAll(filters: {
+    redemptionChannel?: RedemptionChannel;
     payoutStatus?: RedemptionPayoutStatus;
     batchId?: string;
     phone?: string;
@@ -137,6 +200,10 @@ export class RedemptionDAO {
     const values: unknown[] = [];
     let i = 1;
 
+    if (filters.redemptionChannel) {
+      conditions.push(`r.redemption_channel = $${i++}`);
+      values.push(filters.redemptionChannel);
+    }
     if (filters.payoutStatus) {
       conditions.push(`r.payout_status = $${i++}`);
       values.push(filters.payoutStatus);
@@ -157,7 +224,7 @@ export class RedemptionDAO {
 
     const needsRedeemerJoin = Boolean(filters.phone || filters.search);
     const join = needsRedeemerJoin
-      ? 'JOIN redeemers rd ON rd.redeemer_id = r.redeemer_id'
+      ? 'LEFT JOIN redeemers rd ON rd.redeemer_id = r.redeemer_id'
       : '';
 
     if (filters.search) {
@@ -167,6 +234,7 @@ export class RedemptionDAO {
           'r.public_ref',
           'r.payment_reference',
           'r.payout_status',
+          'r.party_name_snapshot',
           'r.payout_upi_vpa',
           'r.payout_account_holder_name',
           'r.payout_account_number',
@@ -205,6 +273,7 @@ export class RedemptionDAO {
     const query = `
       SELECT r.* FROM redemptions r
       WHERE r.payout_status = 'pending'
+        AND r.redemption_channel = 'consumer'
         AND NOT EXISTS (
           SELECT 1 FROM payout_attempts pa
           WHERE pa.redemption_id = r.redemption_id AND pa.status = 'initiated'
