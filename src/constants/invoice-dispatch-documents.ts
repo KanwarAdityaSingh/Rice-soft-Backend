@@ -1,13 +1,12 @@
 /**
  * Invoice-dispatch document policy, keyed off MastersIndia pincode distance.
  *
- * Preferred document (warning):
+ * Preferred document (warning / overdue flags only — does NOT block create):
  *   Under 100 km → receiving (POD). 100 km+ → bilti / LR.
  *
- * Next-invoice gate: after 3 calendar days from dispatch_date (IST), create is
- * blocked only while BOTH receiving and bilti/LR are missing. Uploading either
- * unblocks create; the preferred document stays a recommendation until it is
- * uploaded too.
+ * After 3 calendar days from dispatch_date (IST), missing preferred / either
+ * document sets is_overdue for UI, but creating the next invoice is always
+ * allowed. Upload either receiving or bilti/LR to clear overdue flags.
  */
 export const DISPATCH_DISTANCE_KM_THRESHOLD = 100;
 export const DISPATCH_DOCUMENT_GRACE_DAYS = 3;

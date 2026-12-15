@@ -16,17 +16,18 @@ POST /api/v1/invoice-dispatches/:id/extract-receiving-doc
 Response data:
   extraction, expected, verification, match_score, upload_allowed
 
-2) Upload (blocked if match < threshold)
-----------------------------------------
+2) Upload (always saved when OCR succeeds)
+------------------------------------------
 POST /api/v1/invoice-dispatches/:id/upload-receiving-doc
   multipart field: file
 
 Success data: url, receiving_doc_*_url, match_score, verification, analysis
 
-Failure (HTTP 400, success: false):
-  message explains match % vs minimum
-  data: { extraction, expected, verification, match_score }
-  — show field-level verification.fields in UI
+Match score is informational only. Even when match < RECEIVING_DOC_MATCH_THRESHOLD
+(upload_allowed = false), the file is still stored. Show verification.fields /
+match_score in the UI (same as today); do not treat low score as a hard block.
+
+OCR hard failures (unreadable file / OCR disabled) still return 400 and do not save.
 
 3) Info button on Receiving toggle (after upload)
 -------------------------------------------------
@@ -49,11 +50,12 @@ GSTIN fields use exact 15-character match after OCR (no fuzzy tolerance). OCR us
 Overall:
   verification.match_score (0–100 average of checked fields)
   verification.minimum_required_score (90)
-  verification.upload_allowed
+  verification.upload_allowed  (true when match >= threshold; soft flag for UI only)
 
 5) UI flow
 ----------
 - User selects receiving tab → if receiving_doc_verification present, show ⓘ with summary.
 - On file pick: optional extract-receiving-doc for live preview; on upload call upload-receiving-doc.
-- If blocked, show mismatch table from data.verification.fields; do not save file.
+- Always accept successful uploads; if match is low, still show mismatch table from
+  verification.fields as a warning, not a blocker.
 - Bilti / LR uploads unchanged (no BoS cross-check).

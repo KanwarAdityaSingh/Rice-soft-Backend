@@ -97,8 +97,24 @@ Same new fields. **Replace-set semantics**:
 - Sending `assigned_areas: []` clears all areas.
 - Sending `allocated_sales_party_ids: []` clears all allocations.
 - Omitting a field leaves it unchanged.
+- Do **not** set `is_active: false` here — use **resign** (§3.4).
 
-### 3.4 Get detail (edit form)
+### 3.4 Resign & reinstate
+
+See also `SALESMAN_RESIGN_FRONTEND_GUIDE.txt`.
+
+```
+POST /api/v1/salesmen/:id/resign
+{ "date_of_resignation": "2026-12-13", "resignation_reason": "optional" }
+
+POST /api/v1/salesmen/:id/reinstate
+```
+
+Response fields: `date_of_resignation`, `resignation_reason`, `is_active`.
+
+Sales sauda pickers: only non-resigned salesmen for **new** assignments.
+
+### 3.5 Get detail (edit form)
 
 ```
 GET /api/v1/salesmen/getSalesmanById/:id
@@ -130,7 +146,7 @@ Response extras:
 
 On edit submit, map `customer_allocations` → `allocated_sales_party_ids`.
 
-### 3.5 List
+### 3.6 List
 
 ```
 GET /api/v1/salesmen/getAllSalesmen
@@ -138,7 +154,7 @@ GET /api/v1/salesmen/getAllSalesmen
 
 Includes `commission_types`; does **not** embed areas/allocations (keep list light). Load detail for edit.
 
-### 3.6 Suggested master UI layout
+### 3.7 Suggested master UI layout
 
 1. Existing personal / KYC / salary blocks  
 2. **Commission eligibility** — multi-select of 5 types  
@@ -334,7 +350,18 @@ GET /api/v1/salesmen/reports/monthly?salesman_id={uuid}&from=2026-04-01&to=2026-
 
 `salesman_id` required. `from` / `to` optional ISO dates.
 
-Response shape: KPI cards + `by_rice_quality` (see existing).
+Response shape: KPI cards + `by_rice_quality`.
+
+**Netting:** `total_*` / `sale_amount` are **net** of posted credit notes in the same date window
+(`dispatch_date` for sales, `credit_note_date` for credits). Also returned:
+
+| Field | Meaning |
+|-------|---------|
+| `gross_bags` / `gross_quantity` / `gross_sale_amount` | Confirmed dispatches only |
+| `credit_bags` / `credit_quantity` / `credit_amount` | Posted CNs in window (qty/bags only for quantity-return types) |
+| `total_*` | `max(0, gross − credit)` |
+
+`by_rice_quality[]` includes the same gross / credit / net fields per `rice_type`.
 
 #### Monthly details (drill-down)
 
@@ -359,14 +386,25 @@ GET /api/v1/salesmen/reports/monthly/details?salesman_id={uuid}&from=&to=&view=l
 | Customers | `customers` |
 | New customers | `new_customers` |
 
-Response always includes `summary` (`row_count`, `total_bags`, `total_quantity`, `total_sale_amount`) plus `rows`.
+Response always includes `summary` (`row_count`, net `total_*`, plus `gross_*` / `credit_*`) and `rows`.
+
+Line / order / customer rows: `bags`, `quantity`, `sale_amount` are **net** of posted CNs on those invoice lines; each row also has `gross_*` and `credit_*`.
 
 Example (`view=lines`):
 
 ```json
 {
   "view": "lines",
-  "summary": { "row_count": 2, "total_bags": 0, "total_quantity": 11, "total_sale_amount": 840 },
+  "summary": {
+    "row_count": 2,
+    "total_bags": 0,
+    "total_quantity": 9,
+    "total_sale_amount": 720,
+    "gross_quantity": 11,
+    "credit_quantity": 2,
+    "gross_sale_amount": 840,
+    "credit_amount": 120
+  },
   "rows": [
     {
       "invoice_dispatch_id": "...",
@@ -377,9 +415,13 @@ Example (`view=lines`):
       "product_name": "...",
       "rice_type": "steam_basmati",
       "bags": 0,
-      "quantity": 10,
+      "quantity": 9,
       "rate": 80,
-      "sale_amount": 800
+      "sale_amount": 720,
+      "gross_quantity": 10,
+      "credit_quantity": 1,
+      "gross_sale_amount": 800,
+      "credit_amount": 80
     }
   ]
 }
@@ -462,6 +504,8 @@ GET /api/v1/salesmen/reports/outstanding?salesman_id={uuid}
     "invoice_date": "2026-04-01",
     "due_date": "2026-05-01",
     "payment_terms": 30,
+    "invoice_amount": 130000,
+    "credit_amount": 5000,
     "outstanding_amount": 125000,
     "ageing_days": 15,
     "ageing_bucket": "1-30"
@@ -471,7 +515,9 @@ GET /api/v1/salesmen/reports/outstanding?salesman_id={uuid}
 
 Ageing buckets: `current` | `1-30` | `31-60` | `61-90` | `90+`.
 
-**UI copy:** “Outstanding = full invoice (payments not tracked yet).”
+**Formula:** `outstanding_amount = max(0, invoice_amount − posted credit notes)`. Rows with zero outstanding are omitted.
+
+**UI copy:** “Outstanding = invoice − credit notes (customer payments not tracked yet).”
 
 ---
 
@@ -557,7 +603,7 @@ Surface these under the commission block on the sauda form.
 ## 10. Out of scope (backend not built yet)
 
 - Master-level default rate cards (prefill) — rates only on sauda today  
-- Partial payment / collections → outstanding stays full invoice until AR exists  
+- Partial payment / collections → outstanding nets CNs only until AR / collections exist  
 - PR11 / product-level commission keys — use `rice_type` only  
 
 ---

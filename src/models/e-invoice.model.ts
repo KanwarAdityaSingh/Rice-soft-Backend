@@ -1,6 +1,7 @@
 export interface EInvoice {
   id: string;
-  invoice_dispatch_id: string;
+  invoice_dispatch_id: string | null;
+  credit_note_id: string | null;
   irn: string;
   acknowledgement_number: string | null;
   ack_date: Date | null;
@@ -12,7 +13,8 @@ export interface EInvoice {
 }
 
 export interface CreateEInvoiceDTO {
-  invoice_dispatch_id: string;
+  invoice_dispatch_id?: string | null;
+  credit_note_id?: string | null;
   irn: string;
   acknowledgement_number?: string;
   ack_date?: Date | string;

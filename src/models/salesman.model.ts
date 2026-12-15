@@ -49,6 +49,8 @@ export interface Salesman {
   /** Enabled commission types (rates filled on sales sauda). */
   commission_types: SalesmanCommissionType[];
   is_active: boolean;
+  date_of_resignation: Date | null;
+  resignation_reason: string | null;
   user_id: string | null;
   created_at: Date;
   updated_at: Date;
@@ -136,6 +138,8 @@ export interface SalesmanResponse {
   assigned_areas?: SalesmanAssignedAreaResponse[];
   customer_allocations?: SalesmanCustomerAllocationResponse[];
   is_active: boolean;
+  date_of_resignation: string | null;
+  resignation_reason: string | null;
   user_id: string | null;
   created_at: string;
   updated_at: string;
@@ -159,6 +163,16 @@ export interface SalesmanSalaryHistoryResponse {
   effective_from: string;
   created_at: string;
   created_by: string | null;
+}
+
+export interface ResignSalesmanDTO {
+  date_of_resignation: string;
+  resignation_reason?: string | null;
+  updated_by?: string;
+}
+
+export interface ReinstateSalesmanDTO {
+  updated_by?: string;
 }
 
 export interface UpsertSalesmanSalaryDTO {

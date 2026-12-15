@@ -13,7 +13,6 @@ import { salesPartyDAO } from '../dao/sales-party.dao';
 import type { InvoiceDispatch } from '../models/invoice-dispatch.model';
 import type { Address } from '../models/vendor.model';
 import { mastersIndiaApiService } from './masters-india-api.service';
-import { ConflictError } from '../utils/errors';
 import { logger } from '../utils/logger';
 
 export interface InvoiceDispatchDocumentCompliance {
@@ -25,7 +24,7 @@ export interface InvoiceDispatchDocumentCompliance {
   required_document: DispatchRequiredDocument | null;
   /**
    * True when the preferred document is a warning only (bilti band, or the other
-   * file was already uploaded so create is unblocked).
+   * file was already uploaded).
    */
   is_recommendation: boolean;
   has_receiving_document: boolean;
@@ -36,6 +35,10 @@ export interface InvoiceDispatchDocumentCompliance {
   /** YYYY-MM-DD; dispatch_date (or created_at) + grace_days. */
   due_date: string | null;
   is_overdue: boolean;
+  /**
+   * Always false — missing bilti/receiving no longer blocks creating the next invoice.
+   * Kept for API compatibility; use is_overdue for UI warnings.
+   */
   blocks_next_bill: boolean;
 }
 
@@ -153,12 +156,11 @@ export function buildDocumentCompliance(
   const confirmed = dispatch.status === 'confirmed';
   const overduePreferred =
     enforced && confirmed && required != null && !preferredUploaded && pastDue;
-  const blocksNextBill =
-    enforced && confirmed && required != null && !eitherUploaded && pastDue;
+  // Soft warning only: never block creating the next invoice for missing docs.
   const isRecommendation =
     required != null &&
     !preferredUploaded &&
-    (required === 'bilti' || eitherUploaded);
+    (required === 'bilti' || eitherUploaded || overduePreferred);
 
   return {
     distance_km: distanceKm,
@@ -172,7 +174,7 @@ export function buildDocumentCompliance(
     grace_days: DISPATCH_DOCUMENT_GRACE_DAYS,
     due_date: dueDate,
     is_overdue: overduePreferred,
-    blocks_next_bill: blocksNextBill,
+    blocks_next_bill: false,
   };
 }
 
@@ -204,34 +206,24 @@ function toBlocker(dispatch: InvoiceDispatch): NextBillBlocker {
   };
 }
 
-function formatBlockMessage(blockers: NextBillBlocker[]): string {
-  const first = blockers[0];
-  const docLabel =
-    first.missing_document === 'bilti' ? 'bilti' : 'receiving document';
-  const invoice = first.internal_invoice_number;
-  const due = first.due_date ? ` (due ${first.due_date})` : '';
-  if (blockers.length === 1) {
-    return `Cannot create the next invoice. Upload the ${docLabel} for ${invoice}${due} to continue.`;
-  }
-  return `Cannot create the next invoice. ${blockers.length} confirmed invoices are missing documents after the ${DISPATCH_DOCUMENT_GRACE_DAYS}-day grace. Upload the ${docLabel} for ${invoice}${due} first.`;
-}
-
 export class InvoiceDispatchDocumentComplianceService {
+  /**
+   * Always allows create. `blocked_by` lists overdue missing-doc invoices for
+   * optional UI warnings only (no ConflictError on create).
+   */
   async getNextBillEligibility(): Promise<NextBillEligibility> {
     const rows = await invoiceDispatchDAO.findOverdueDocumentDispatches();
-    const blocked_by = rows.map(toBlocker);
     return {
-      allowed: blocked_by.length === 0,
+      allowed: true,
       distance_threshold_km: DISPATCH_DISTANCE_KM_THRESHOLD,
       grace_days: DISPATCH_DOCUMENT_GRACE_DAYS,
-      blocked_by,
+      blocked_by: rows.map(toBlocker),
     };
   }
 
+  /** No-op: document uploads no longer gate the next invoice. */
   async assertCanCreateNextBill(): Promise<void> {
-    const eligibility = await this.getNextBillEligibility();
-    if (eligibility.allowed) return;
-    throw new ConflictError(formatBlockMessage(eligibility.blocked_by));
+    return;
   }
 
   /**

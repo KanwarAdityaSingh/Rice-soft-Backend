@@ -712,6 +712,8 @@ export class PurchaseSummaryDAO {
    * Purchase saudas for this broker: computed broker_commission_amount per sauda (via getSaudaSummary)
    * and sum. Optional godown_id scopes lots/ISPs like GET /purchase-summary/sauda/:id?godown_id=
    * Each line includes purchaser party, ISPs linked via kaantas, and payment advices for the sauda or those ISPs.
+   * Default status filter is `completed` (payable purchase brokerage). Pass status to override
+   * (draft|active|completed|cancelled). Cancelled are excluded unless status=cancelled.
    */
   async getBrokerCommissionSummary(
     brokerId: string,
@@ -726,10 +728,10 @@ export class PurchaseSummaryDAO {
     const params: unknown[] = [brokerId];
     let n = 2;
 
-    if (options?.status) {
-      conditions.push(`status = $${n++}`);
-      params.push(options.status);
-    }
+    // Payable purchase brokerage defaults to completed only.
+    const statusFilter = options?.status?.trim() || 'completed';
+    conditions.push(`status = $${n++}`);
+    params.push(statusFilter);
     if (options?.fromDate) {
       conditions.push(`sauda_date >= $${n++}::date`);
       params.push(options.fromDate);
@@ -740,7 +742,8 @@ export class PurchaseSummaryDAO {
     }
 
     const listQuery = `
-      SELECT id, sauda_date, status, purchaser_id
+      SELECT id, sauda_date, status, purchaser_id,
+             broker_commission, broker_commission_type
       FROM saudas
       WHERE ${conditions.join(' AND ')}
       ORDER BY sauda_date DESC NULLS LAST, created_at DESC
@@ -750,6 +753,8 @@ export class PurchaseSummaryDAO {
       sauda_date: Date | null;
       status: string;
       purchaser_id: string;
+      broker_commission: unknown;
+      broker_commission_type: string | null;
     }>(listQuery, params);
     const rows = listResult.rows;
 
@@ -780,22 +785,39 @@ export class PurchaseSummaryDAO {
 
     type LineBuild = {
       row: (typeof rows)[0];
-      summary: PurchaseSummary;
+      summary: PurchaseSummary | null;
       ispIds: Set<string>;
+      computationError: string | null;
     };
     const lineBuilds: LineBuild[] = [];
     const allSaudaIds: string[] = [];
     const allIspIds = new Set<string>();
 
     for (const row of rows) {
-      const summary = await this.getSaudaSummary(row.id, options?.godownId);
-      const ispIds = new Set<string>();
-      for (const isp of summary.isp_details ?? []) {
-        ispIds.add(isp.id);
-        allIspIds.add(isp.id);
-      }
       allSaudaIds.push(row.id);
-      lineBuilds.push({ row, summary, ispIds });
+      try {
+        const summary = await this.getSaudaSummary(row.id, options?.godownId);
+        const ispIds = new Set<string>();
+        for (const isp of summary.isp_details ?? []) {
+          ispIds.add(isp.id);
+          allIspIds.add(isp.id);
+        }
+        lineBuilds.push({ row, summary, ispIds, computationError: null });
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : 'Failed to compute purchase commission for this sauda';
+        logger.warn('Broker commission summary skipped sauda computation', {
+          brokerId,
+          saudaId: row.id,
+          error: message,
+        });
+        lineBuilds.push({
+          row,
+          summary: null,
+          ispIds: new Set(),
+          computationError: message,
+        });
+      }
     }
 
     type PaRow = {
@@ -839,8 +861,8 @@ export class PurchaseSummaryDAO {
     const lines: BrokerCommissionSummaryLine[] = [];
     let totalBrokerCommission = 0;
 
-    for (const { row, summary, ispIds } of lineBuilds) {
-      const details = summary.sauda_details;
+    for (const { row, summary, ispIds, computationError } of lineBuilds) {
+      const details = summary?.sauda_details;
       const saudaDateStr =
         row.sauda_date instanceof Date
           ? row.sauda_date.toISOString().split('T')[0]
@@ -874,20 +896,27 @@ export class PurchaseSummaryDAO {
         gst_number: null,
       };
 
+      const brokerCommissionAmount = summary?.broker_commission_amount ?? 0;
+      const rowBrokerCommission =
+        details?.broker_commission ??
+        (row.broker_commission != null ? parseFloat(String(row.broker_commission)) : null);
+
       lines.push({
         sauda_id: row.id,
-        sauda_display_id: summary.sauda_display_id ?? formatSaudaDisplayId(row.id),
+        sauda_display_id: summary?.sauda_display_id ?? formatSaudaDisplayId(row.id),
         sauda_date: saudaDateStr,
         status: details?.status ?? row.status,
-        broker_commission: details?.broker_commission ?? null,
-        broker_commission_type: details?.broker_commission_type ?? 'percentage',
-        amount_after_discount: summary.amount_after_discount,
-        broker_commission_amount: summary.broker_commission_amount,
+        broker_commission: rowBrokerCommission,
+        broker_commission_type:
+          details?.broker_commission_type ?? row.broker_commission_type ?? 'percentage',
+        amount_after_discount: summary?.amount_after_discount ?? 0,
+        broker_commission_amount: brokerCommissionAmount,
         party,
-        isps: summary.isp_details ?? [],
+        isps: summary?.isp_details ?? [],
         payment_advices,
+        computation_error: computationError,
       });
-      totalBrokerCommission += summary.broker_commission_amount;
+      totalBrokerCommission += brokerCommissionAmount;
     }
 
     const salesEntries = await brokerCommissionEntryDAO.listByBrokerId(brokerId, {

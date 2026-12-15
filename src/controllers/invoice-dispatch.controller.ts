@@ -27,7 +27,6 @@ import { appConfig } from '../config/app.config';
 import {
   InternalServerError,
   NotFoundError,
-  ReceivingDocVerificationFailedError,
   ValidationError,
 } from '../utils/errors';
 import { lrExtractionService, LrExtractionResult } from '../services/lr-extraction.service';
@@ -78,18 +77,8 @@ async function runReceivingDocOcrAndVerify(
     extraction
   );
 
-  if (!verification.upload_allowed) {
-    throw new ReceivingDocVerificationFailedError(
-      `Receiving document does not match this Bill of Supply (match ${verification.match_score}% — minimum ${verification.minimum_required_score}%). Upload the correct Bill of Supply copy.`,
-      {
-        extraction,
-        expected,
-        verification,
-        match_score: verification.match_score,
-      }
-    );
-  }
-
+  // Soft check only: always persist the upload. FE shows match_score / fields /
+  // upload_allowed; low scores no longer reject the file.
   return {
     analyzed_at: new Date().toISOString(),
     extraction,
@@ -679,9 +668,6 @@ export class InvoiceDispatchController {
       try {
         analysis = await runReceivingDocOcrAndVerify(id, req.file);
       } catch (error) {
-        if (error instanceof ReceivingDocVerificationFailedError) {
-          throw error;
-        }
         logger.warn('Receiving doc OCR failed', {
           error: error instanceof Error ? error.message : String(error),
         });

@@ -22,7 +22,7 @@ export const REDEMPTION_CHANNELS = ['consumer', 'distributor'] as const;
 export type RedemptionChannel = (typeof REDEMPTION_CHANNELS)[number];
 
 /** Max coupons per distributor redeem confirm request */
-export const MAX_DISTRIBUTOR_REDEEM_COUPONS = 100;
+export const MAX_DISTRIBUTOR_REDEEM_COUPONS = 500;
 
 export const REDEMPTION_PAID_VIA = ['manual', 'cashfree', 'razorpay'] as const;
 

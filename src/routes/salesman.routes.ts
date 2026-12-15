@@ -59,7 +59,7 @@ router.get(
 
 /**
  * @route   GET /api/v1/salesmen/reports/outstanding
- * @desc    Outstanding / ageing report for a salesman (v1: full invoice outstanding)
+ * @desc    Outstanding / ageing report (invoice − posted credit notes; payments not tracked yet)
  */
 router.get(
   '/reports/outstanding',
@@ -157,6 +157,28 @@ router.post(
   authenticate,
   auditLog('UPDATE', 'salesmen'),
   salesmanController.update.bind(salesmanController)
+);
+
+/**
+ * @route   POST /api/v1/salesmen/:id/resign
+ * @desc    Mark salesman resigned (sets is_active=false, date_of_resignation)
+ */
+router.post(
+  '/:id/resign',
+  authenticate,
+  auditLog('UPDATE', 'salesmen'),
+  salesmanController.resign.bind(salesmanController)
+);
+
+/**
+ * @route   POST /api/v1/salesmen/:id/reinstate
+ * @desc    Clear resignation and set active again (rehire)
+ */
+router.post(
+  '/:id/reinstate',
+  authenticate,
+  auditLog('UPDATE', 'salesmen'),
+  salesmanController.reinstate.bind(salesmanController)
 );
 
 /**

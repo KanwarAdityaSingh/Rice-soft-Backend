@@ -13,6 +13,13 @@ import {
   loadSalesDocumentContext,
   type SalesDocumentContext,
 } from './masters-india-sales-document.service';
+import {
+  buildCreditNoteEWayBillPayload,
+  loadCreditNoteDocumentContext,
+  type CreditNoteDocumentContext,
+} from './masters-india-credit-note-document.service';
+import { getCreditNoteComplianceSnapshot } from './credit-note-compliance.service';
+import { creditNoteDAO } from '../dao/credit-note.dao';
 
 function primaryPhone(contacts: ContactPerson[] | null | undefined, fallback?: string | null): string | null {
   const fromContacts = contacts?.[0]?.phones?.[0]?.replace(/\D/g, '').slice(-10);
@@ -93,6 +100,8 @@ type EWayBillPayload = {
 };
 
 export type EWayBillPreview = {
+  /** Set for credit-note (sales return) e-way previews */
+  credit_note_id?: string | null;
   dispatch_id: string;
   /** Invoice dispatch status at preview time — 'confirmed' required before actual generation */
   dispatch_status: 'draft' | 'confirmed' | 'cancelled';
@@ -267,6 +276,19 @@ function userGstinFromPayload(payload: Record<string, unknown> | null): string |
 type PreparedEWayBill = {
   dispatch: NonNullable<Awaited<ReturnType<typeof invoiceDispatchDAO.findById>>>;
   ctx: SalesDocumentContext;
+  distanceKm: number | null;
+  distanceSource: 'request' | 'dispatch' | 'masters_india' | 'unavailable';
+  distanceError: string | null;
+  route: string | null;
+  lrNumber: string | null;
+  transporterId: string | null;
+  requestPayload: Record<string, unknown>;
+};
+
+type PreparedCreditNoteEWayBill = {
+  creditNote: NonNullable<Awaited<ReturnType<typeof creditNoteDAO.findById>>>;
+  dispatch: NonNullable<Awaited<ReturnType<typeof invoiceDispatchDAO.findById>>>;
+  ctx: CreditNoteDocumentContext;
   distanceKm: number | null;
   distanceSource: 'request' | 'dispatch' | 'masters_india' | 'unavailable';
   distanceError: string | null;
@@ -569,6 +591,259 @@ export class EWayBillService {
     return mapRow(updated);
   }
 
+  async getByCreditNoteId(creditNoteId: string): Promise<EWayBillPayload[]> {
+    const rows = await eWayBillDAO.findByCreditNoteId(creditNoteId);
+    return rows.map(mapRow);
+  }
+
+  async previewForCreditNote(
+    creditNoteId: string,
+    data: EWayBillGenerateInput
+  ): Promise<EWayBillPreview> {
+    const existingRows = await eWayBillDAO.findByCreditNoteId(creditNoteId);
+    const existing = existingRows.find(isActiveEWayBill) ?? null;
+
+    const prepared = await this.prepareForCreditNote(creditNoteId, data, {
+      persistLrOverride: false,
+      allowDistanceFailure: true,
+      requireVehicleNumber: false,
+    });
+
+    const { dispatch, ctx, distanceKm, distanceSource, distanceError, route, lrNumber, transporterId, requestPayload } =
+      prepared;
+
+    const consignorAddress = mapPreviewAddress(ctx.shipToAddress);
+    const consigneeAddress = mapPreviewAddress(ctx.receivingGodownAddress);
+    const billingAddress = mapPreviewAddress(ctx.billToAddress);
+
+    const transporterName = ctx.transporter?.business_name ?? null;
+    const vehicleNumber = ctx.vehicleNumber;
+
+    let driverSummary: EWayBillPreview['driver'] = null;
+    let driverName: string | null = null;
+    let driverMobile: string | null = null;
+    if (dispatch.driver_id) {
+      const driver = await driverDAO.findById(dispatch.driver_id);
+      if (driver) {
+        driverSummary = {
+          id: driver.id,
+          name: driver.name,
+          phone: driver.phone,
+          license_number: driver.license_number,
+        };
+        driverName = driver.name;
+        driverMobile = driver.phone;
+      }
+    }
+
+    const dispatchDate = formatDispatchDate(dispatch.dispatch_date);
+    const dispatchDateTime = formatDispatchDateTime(dispatch.dispatch_date, dispatch.created_at);
+
+    return {
+      credit_note_id: creditNoteId,
+      dispatch_id: dispatch.id,
+      dispatch_status: dispatch.status,
+      preview_notice: null,
+      already_generated: existing != null,
+      existing_eway_bill_number: existing?.eway_bill_number ?? null,
+      document_number: ctx.documentNumber,
+      document_type: String(requestPayload.document_type ?? 'Credit Note'),
+      document_date: ctx.documentDate,
+      dispatch_date: dispatchDate,
+      dispatch_datetime: dispatchDateTime,
+      transporter_name: transporterName,
+      vehicle_number: vehicleNumber,
+      driver_name: driverName,
+      driver_mobile_number: driverMobile,
+      lr_number: lrNumber,
+      distance_km: distanceKm,
+      distance_source: distanceSource,
+      distance_error: distanceError,
+      route,
+      transporter: {
+        id: transporterId,
+        name: transporterName,
+        gst_number: ctx.transporter?.gst_number ?? null,
+      },
+      driver: driverSummary,
+      consignor: {
+        id: ctx.salesParty.id,
+        gstin: ctx.buyerGstin,
+        name: ctx.salesParty.business_name,
+        pincode: consignorAddress.pincode,
+        place: consignorAddress.city,
+        state: consignorAddress.state,
+        state_code: consignorAddress.state_code,
+        state_name: consignorAddress.state_name,
+        address: consignorAddress,
+        phone: primaryPhone(ctx.salesParty.contact_persons, ctx.salesParty.phone),
+        email: primaryEmail(ctx.salesParty.contact_persons, ctx.salesParty.email),
+        contact_persons: ctx.salesParty.contact_persons ?? [],
+        google_maps_link: ctx.salesParty.google_location_link,
+      },
+      consignee: {
+        id: ctx.receivingGodown.id,
+        gstin: ctx.sellerGstin,
+        name: ctx.receivingGodown.name,
+        pincode: consigneeAddress.pincode,
+        place: consigneeAddress.city,
+        state: consigneeAddress.state,
+        state_code: consigneeAddress.state_code,
+        state_name: consigneeAddress.state_name,
+        address: consigneeAddress,
+        billing_address: billingAddress,
+        phone: primaryPhone(ctx.receivingGodown.contact_persons),
+        email: primaryEmail(ctx.receivingGodown.contact_persons),
+        pan_number: null,
+        registration_type: 'registered',
+        contact_persons: ctx.receivingGodown.contact_persons ?? [],
+        google_location_link: ctx.receivingGodown.google_maps_link ?? null,
+      },
+      totals: {
+        taxable: ctx.totals.taxable,
+        cgst: ctx.totals.cgst,
+        sgst: ctx.totals.sgst,
+        igst: ctx.totals.igst,
+        invoice_value_before_round_off: ctx.totals.creditValueBeforeRoundOff,
+        round_off: ctx.totals.roundOff,
+        invoice_value: ctx.totals.creditValue,
+      },
+      items: ctx.itemRows.map((item) => ({
+        product_name: item.description,
+        brand: null,
+        bag_weight: null,
+        hsn_code: item.hsn,
+        quantity: item.quantity,
+        unit: item.unit,
+        bags: null,
+        rate: item.unitPrice,
+        discounted_rate: item.unitPrice,
+        gross: item.grossAmount,
+        discount_amount: item.discountAmount,
+        taxable_amount: item.taxableAmount,
+      })),
+      masters_india_payload: requestPayload,
+    };
+  }
+
+  async generateForCreditNote(
+    creditNoteId: string,
+    data: EWayBillGenerateInput
+  ): Promise<EWayBillPayload> {
+    const compliance = await getCreditNoteComplianceSnapshot(creditNoteId);
+    if (!compliance.e_way_bill.eligible) {
+      throw new BadRequestError(
+        compliance.e_way_bill.reason || 'Credit note is not eligible for e-way bill'
+      );
+    }
+
+    const existingRows = await eWayBillDAO.findByCreditNoteId(creditNoteId);
+    const existing = existingRows.find(isActiveEWayBill);
+    if (existing) {
+      return mapRow(existing);
+    }
+
+    const prepared = await this.prepareForCreditNote(creditNoteId, data, {
+      persistLrOverride: true,
+      allowDistanceFailure: false,
+      requireVehicleNumber: true,
+    });
+
+    if (prepared.distanceKm == null) {
+      throw new BadRequestError(
+        'Transportation distance is required to generate e-way bill; provide distance_km'
+      );
+    }
+
+    const responseMessage = await mastersIndiaApiService.generateEWayBill(prepared.requestPayload);
+
+    const ewayBillNo = String(
+      responseMessage.ewayBillNo || responseMessage.EwbNo || responseMessage.ewbNo || ''
+    ).trim();
+    if (!ewayBillNo) {
+      throw new ConflictError('MastersIndia e-way bill response did not include e-way bill number');
+    }
+
+    const created = await eWayBillDAO.create({
+      credit_note_id: creditNoteId,
+      eway_bill_number: ewayBillNo,
+      vehicle_number: prepared.ctx.vehicleNumber!,
+      distance_km: prepared.distanceKm,
+      route: prepared.route || undefined,
+      transporter_id: prepared.transporterId || undefined,
+      payload: {
+        request: prepared.requestPayload,
+        response: responseMessage,
+        printUrl: responseMessage.url ?? responseMessage.QRCodeUrl ?? null,
+      },
+    });
+
+    return mapRow(created);
+  }
+
+  async cancelForCreditNote(
+    creditNoteId: string,
+    data: { reason_of_cancel: EWayBillCancelReason; cancel_remark: string }
+  ): Promise<EWayBillPayload> {
+    const creditNote = await creditNoteDAO.findById(creditNoteId);
+    if (!creditNote) throw new NotFoundError('Credit note not found');
+
+    const existingRows = await eWayBillDAO.findByCreditNoteId(creditNoteId);
+    const active = existingRows.find(isActiveEWayBill) ?? null;
+    if (!active) {
+      const cancelled = existingRows.find((row) => row.status === 'cancelled');
+      if (cancelled) return mapRow(cancelled);
+      throw new NotFoundError('No e-way bill found for this credit note');
+    }
+
+    const ewayBillNumber = (active.eway_bill_number || '').trim();
+    if (!ewayBillNumber) {
+      throw new ConflictError('Stored e-way bill is missing a number and cannot be cancelled');
+    }
+
+    let userGstin = userGstinFromPayload(active.payload);
+    if (!userGstin) {
+      const ctx = await loadCreditNoteDocumentContext(creditNoteId);
+      userGstin = ctx.sellerGstin;
+    }
+    if (!userGstin) {
+      userGstin = appConfig.apis.mastersIndia.sellerGstin || '';
+    }
+    if (!userGstin) {
+      throw new BadRequestError(
+        'Seller GSTIN is required to cancel e-way bill (godown GSTIN or MASTERS_INDIA_SELLER_GSTIN)'
+      );
+    }
+
+    const nicResult = await mastersIndiaApiService.cancelEWayBill({
+      userGstin,
+      ewayBillNumber,
+      reasonOfCancel: data.reason_of_cancel,
+      cancelRemark: data.cancel_remark,
+    });
+
+    const existingPayload =
+      active.payload && typeof active.payload === 'object' ? { ...active.payload } : {};
+    const updated = await eWayBillDAO.markCancelled(active.id, {
+      cancel_reason: data.reason_of_cancel,
+      cancel_remark: data.cancel_remark,
+      payload: {
+        ...existingPayload,
+        cancel_request: {
+          userGstin,
+          eway_bill_number: ewayBillNumber,
+          reason_of_cancel: data.reason_of_cancel,
+          cancel_remark: data.cancel_remark,
+          data_source: 'erp',
+        },
+        cancel_response: nicResult.message,
+        already_cancelled_on_nic: nicResult.alreadyCancelled,
+      },
+    });
+
+    return mapRow(updated);
+  }
+
   /**
    * Shared prep for preview + generate: context, distance (incl. MastersIndia), payload.
    * When `allowDistanceFailure` is true (preview), MastersIndia distance errors
@@ -664,6 +939,98 @@ export class EWayBillService {
       route,
       lrNumber,
       transporterId,
+      requestPayload,
+    };
+  }
+
+  private async prepareForCreditNote(
+    creditNoteId: string,
+    data: EWayBillGenerateInput,
+    options: {
+      persistLrOverride: boolean;
+      allowDistanceFailure: boolean;
+      requireVehicleNumber: boolean;
+    }
+  ): Promise<PreparedCreditNoteEWayBill> {
+    const creditNote = await creditNoteDAO.findById(creditNoteId);
+    if (!creditNote) throw new NotFoundError('Credit note not found');
+
+    const transporterId = data.transporter_id || null;
+    const ctx = await loadCreditNoteDocumentContext(creditNoteId, {
+      vehicle_number: data.vehicle_number,
+      transporter_id: transporterId || undefined,
+    });
+
+    const dispatch = ctx.dispatch;
+    const effectiveTransporterId = transporterId || dispatch.transporter_id || null;
+
+    const lrOverride =
+      data.lr_number != null && String(data.lr_number).trim() !== ''
+        ? String(data.lr_number).trim()
+        : null;
+    if (lrOverride) {
+      ctx.dispatch.lr_number = lrOverride;
+      if (options.persistLrOverride) {
+        await invoiceDispatchDAO.update(dispatch.id, { lr_number: lrOverride });
+      }
+    }
+
+    if (options.requireVehicleNumber && !ctx.vehicleNumber) {
+      throw new BadRequestError('Vehicle number is required for e-way bill generation');
+    }
+
+    const fromPin = (ctx.shipToAddress.pincode || '').replace(/\D/g, '').slice(0, 6);
+    const toPin = (ctx.receivingGodownAddress.pincode || '').replace(/\D/g, '').slice(0, 6);
+    if (!fromPin || !toPin) {
+      throw new BadRequestError(
+        'Ship-to (buyer) and receiving godown pincodes are required for return e-way bill'
+      );
+    }
+
+    let distanceKm: number | null = null;
+    let distanceSource: PreparedCreditNoteEWayBill['distanceSource'] = 'unavailable';
+    let distanceError: string | null = null;
+
+    if (data.distance_km != null && !Number.isNaN(Number(data.distance_km))) {
+      distanceKm = Number(data.distance_km);
+      distanceSource = 'request';
+    } else if (dispatch.distance_km != null && !Number.isNaN(Number(dispatch.distance_km))) {
+      distanceKm = Number(dispatch.distance_km);
+      distanceSource = 'dispatch';
+    } else {
+      try {
+        distanceKm = await mastersIndiaApiService.calculateDistanceKm({
+          fromPincode: fromPin,
+          toPincode: toPin,
+          userGstin: ctx.sellerGstin,
+        });
+        distanceSource = 'masters_india';
+      } catch (err: unknown) {
+        const message =
+          err instanceof Error ? err.message : 'Failed to calculate transportation distance';
+        if (!options.allowDistanceFailure) {
+          throw err;
+        }
+        distanceKm = null;
+        distanceSource = 'unavailable';
+        distanceError = message;
+      }
+    }
+
+    const route = data.route || dispatch.route_description || null;
+    const lrNumber = ctx.dispatch.lr_number?.trim() || null;
+    const requestPayload = buildCreditNoteEWayBillPayload(ctx, distanceKm);
+
+    return {
+      creditNote,
+      dispatch,
+      ctx,
+      distanceKm,
+      distanceSource,
+      distanceError,
+      route,
+      lrNumber,
+      transporterId: effectiveTransporterId,
       requestPayload,
     };
   }

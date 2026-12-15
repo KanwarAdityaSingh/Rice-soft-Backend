@@ -85,7 +85,7 @@ router.get('/getAllBrokers', authenticate, brokerController.getAll.bind(brokerCo
  * @route   GET /api/v1/brokers/:brokerId/brokerage-commission-summary
  * @desc    Brokerage commission per purchase sauda + total; each line includes party (vendor), ISPs, payment advices
  * @access  Private
- * @query   godown_id, status, from_date, to_date (all optional; period echoed as period_from / period_to)
+ * @query   godown_id, status (default completed), from_date, to_date (period echoed as period_from / period_to)
  */
 router.get(
   '/:brokerId/brokerage-commission-summary',

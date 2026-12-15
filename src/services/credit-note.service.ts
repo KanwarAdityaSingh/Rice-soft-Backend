@@ -50,6 +50,11 @@ import { salesmanCommissionLedgerService } from './salesman-commission-ledger.se
 import { brokerCommissionLedgerService } from './broker-commission-ledger.service';
 import { couponAllotmentService } from './coupon-allotment.service';
 import { godownService } from './godown.service';
+import { eInvoiceDAO } from '../dao/e-invoice.dao';
+import { eWayBillDAO } from '../dao/e-way-bill.dao';
+import { eInvoiceService } from './e-invoice.service';
+import { eWayBillService } from './e-way-bill.service';
+import { getCreditNoteComplianceSnapshot } from './credit-note-compliance.service';
 import { getDispatchLineEligibility, DispatchLineEligibility } from './credit-note-eligibility';
 import {
   computeQuantityReturnFinancials,
@@ -69,7 +74,7 @@ import type {
   CreditNotePreviewLine,
   UpdateCreditNoteRequest,
 } from '../models/credit-note.model';
-import type { CreateCreditNoteLineDTO } from '../models/credit-note-line.model';
+import type { CreateCreditNoteLineDTO, CreditNoteLine } from '../models/credit-note-line.model';
 import type { InvoiceDispatch } from '../models/invoice-dispatch.model';
 
 function todayYmd(): string {
@@ -465,10 +470,15 @@ export class CreditNoteService {
   async getById(id: string) {
     const cn = await creditNoteDAO.findById(id);
     if (!cn) throw new NotFoundError('Credit note not found');
-    const [lines, attachments, dispatch] = await Promise.all([
+    const [lines, attachments, dispatch, compliance, eInvoice, eWayBills, originalDispatchEInvoice] =
+      await Promise.all([
       creditNoteLineDAO.findByCreditNoteId(id),
       creditNoteAttachmentDAO.findByCreditNoteId(id),
       invoiceDispatchDAO.findById(cn.invoice_dispatch_id),
+      getCreditNoteComplianceSnapshot(id),
+      eInvoiceService.getByCreditNoteId(id),
+      eWayBillService.getByCreditNoteId(id),
+      eInvoiceDAO.findByInvoiceDispatchId(cn.invoice_dispatch_id),
     ]);
 
     const invoiceValue = dispatch
@@ -521,6 +531,16 @@ export class CreditNoteService {
         net_credit: currentCredit,
       },
       timeline,
+      compliance,
+      e_invoice: eInvoice,
+      e_way_bills: eWayBills,
+      original_dispatch_e_invoice: originalDispatchEInvoice
+        ? {
+            irn: originalDispatchEInvoice.irn,
+            acknowledgement_number: originalDispatchEInvoice.acknowledgement_number,
+            ack_date: originalDispatchEInvoice.ack_date?.toISOString?.() ?? originalDispatchEInvoice.ack_date,
+          }
+        : null,
     };
   }
 
@@ -538,12 +558,9 @@ export class CreditNoteService {
       dispatchLines.map((l) => [l.id, l.product_alias?.trim() || null])
     );
 
+    const cnLines: CreditNoteLine[] = detail.lines ?? [];
     const productIds = [
-      ...new Set(
-        (detail.lines ?? [])
-          .map((l) => l.product_id)
-          .filter((pid): pid is string => Boolean(pid))
-      ),
+      ...new Set(cnLines.map((l) => l.product_id).filter((pid): pid is string => Boolean(pid))),
     ];
     const products = await Promise.all(productIds.map((pid) => productDAO.findById(pid)));
     const productById = new Map(
@@ -563,7 +580,7 @@ export class CreditNoteService {
     });
 
     const useDisplayAliases = allowsCreditNoteLineDisplayAliases(detail.credit_note_type);
-    const lines: CreditNotePreviewLine[] = (detail.lines ?? []).map((line) => {
+    const lines: CreditNotePreviewLine[] = cnLines.map((line) => {
       const product = line.product_id ? productById.get(line.product_id) : undefined;
       const invoiceAlias = aliasByLineId.get(line.invoice_dispatch_line_id) ?? null;
       const alias =
@@ -742,8 +759,14 @@ export class CreditNoteService {
   async update(id: string, data: UpdateCreditNoteRequest, userId?: string) {
     const existing = await creditNoteDAO.findById(id);
     if (!existing) throw new NotFoundError('Credit note not found');
-    if (existing.status !== 'draft') {
-      throw new ValidationError('Only draft credit notes can be edited');
+    if (existing.status === 'cancelled') {
+      throw new ValidationError('Cancelled credit notes cannot be edited');
+    }
+    const cnEInvoice = await eInvoiceDAO.findByCreditNoteId(id);
+    if (cnEInvoice) {
+      throw new ConflictError(
+        'Cannot edit credit note after e-invoice (CRN/IRN) is generated; cancel IRN on NIC first if changes are required'
+      );
     }
     if (!data.edit_reason || !data.edit_reason.trim()) {
       throw new ValidationError('Reason for edit is required');
@@ -939,6 +962,17 @@ export class CreditNoteService {
       throw new ValidationError(`Cannot cancel credit note in status ${cn.status}`);
     }
 
+    const cnEInvoice = await eInvoiceDAO.findByCreditNoteId(id);
+    if (cnEInvoice) {
+      throw new ConflictError(
+        'Cannot cancel posted credit note while CRN/IRN exists; cancel e-invoice on NIC first'
+      );
+    }
+    const ewbRows = await eWayBillDAO.findByCreditNoteId(id);
+    if (ewbRows.some((row) => row.status !== 'cancelled' && row.eway_bill_number)) {
+      throw new ConflictError('Cancel the credit note e-way bill before cancelling the credit note');
+    }
+
     await db.transaction(async (client: PoolClient) => {
       await salesmanCommissionLedgerService.voidPendingReversalOnCreditNoteCancel(id, client);
       await brokerCommissionLedgerService.voidPendingReversalOnCreditNoteCancel(id, client);
@@ -971,6 +1005,15 @@ export class CreditNoteService {
       INVOICE_DOCUMENT_TYPE_CN
     );
 
+    const cnEInvoice = await eInvoiceDAO.findByCreditNoteId(id);
+    if (cnEInvoice) {
+      throw new ConflictError('Cannot delete credit note that has an e-invoice (CRN/IRN)');
+    }
+    const ewbRows = await eWayBillDAO.findByCreditNoteId(id);
+    if (ewbRows.some((row) => row.status !== 'cancelled' && row.eway_bill_number)) {
+      throw new ConflictError('Cancel or remove the credit note e-way bill before delete');
+    }
+
     await db.transaction(async (client: PoolClient) => {
       const tip = await this.syncCreditNoteSeriesTip(
         client,
@@ -993,6 +1036,7 @@ export class CreditNoteService {
       await salesmanCommissionEntryDAO.deleteAllByCreditNoteId(id, client);
       await brokerCommissionEntryDAO.deleteAllByCreditNoteId(id, client);
 
+      await client.query(`DELETE FROM e_invoices WHERE credit_note_id = $1`, [id]);
       await client.query(
         `DELETE FROM e_way_bills
          WHERE credit_note_id = $1 AND invoice_dispatch_id IS NULL`,

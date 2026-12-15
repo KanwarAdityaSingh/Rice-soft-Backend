@@ -160,6 +160,11 @@ export interface BrokerCommissionSummaryLine {
   party: BrokerCommissionParty;
   isps: IspSummaryDetails[];
   payment_advices: BrokerCommissionPaymentAdviceRow[];
+  /**
+   * Set when purchase-step totals could not be computed for this sauda
+   * (e.g. broker commission vs cash discount validation). Amounts are then 0.
+   */
+  computation_error?: string | null;
 }
 
 export interface BrokerCommissionSummarySection<T> {

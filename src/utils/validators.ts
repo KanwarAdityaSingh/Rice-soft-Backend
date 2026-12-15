@@ -325,6 +325,13 @@ export const updateSalesmanSchema = Joi.object({
   is_active: Joi.boolean().optional(),
 }).min(1);
 
+export const resignSalesmanSchema = Joi.object({
+  date_of_resignation: Joi.string().required().isoDate(),
+  resignation_reason: Joi.string().optional().allow(null, '').trim().max(2000),
+});
+
+export const reinstateSalesmanSchema = Joi.object({}).optional();
+
 export const createVendorSchema = Joi.object({
   business_name: Joi.string().required().min(2).max(255),
   contact_persons: Joi.array().items(
@@ -523,7 +530,8 @@ export const createBrokerSchema = Joi.object({
 /** Query for GET /brokers/:brokerId/brokerage-commission-summary */
 export const brokerBrokerageCommissionSummaryQuerySchema = Joi.object({
   godown_id: Joi.string().optional().empty(['', null]).uuid(),
-  status: Joi.string().optional().valid('draft', 'active', 'completed', 'cancelled'),
+  /** Defaults to completed in DAO when omitted (payable purchase brokerage). */
+  status: Joi.string().optional().empty(['', null]).valid('draft', 'active', 'completed', 'cancelled'),
   from_date: Joi.string().optional().empty(['', null]).isoDate(),
   to_date: Joi.string().optional().empty(['', null]).isoDate(),
 });
@@ -1231,6 +1239,55 @@ export const updateCreditNoteSchema = Joi.object({
 });
 
 export const cancelCreditNoteSchema = Joi.object({
+  reason: Joi.string().required().trim().min(1).max(2000),
+});
+
+const debitNoteTypeSchema = Joi.string().valid('coupon', 'other');
+
+export const debitNoteCouponLineSchema = Joi.object({
+  coupon_id: Joi.string().uuid().optional(),
+  redemption_id: Joi.string().uuid().optional(),
+  serial_number: Joi.string().trim().required().max(64),
+  code: Joi.string().trim().required().max(32),
+  taxable_amount: Joi.number().positive().required(),
+});
+
+export const debitNoteGoodsLineSchema = Joi.object({
+  invoice_dispatch_line_id: Joi.string().uuid().required(),
+  product_alias: Joi.string().trim().max(255).optional().allow(null, ''),
+  brand: Joi.string().trim().max(255).optional().allow(null, ''),
+  hsn_code: Joi.string().trim().max(32).optional().allow(null, ''),
+  quantity: Joi.number().positive().optional(),
+  debit_taxable_input: Joi.number().positive().required(),
+});
+
+export const createDebitNoteSchema = Joi.object({
+  invoice_dispatch_id: Joi.string().uuid().required(),
+  debit_note_type: debitNoteTypeSchema.required(),
+  debit_note_date: Joi.string().optional().allow(null, '').isoDate(),
+  reason: Joi.string().required().trim().min(1).max(2000),
+  coupon_lines: Joi.when('debit_note_type', {
+    is: 'coupon',
+    then: Joi.array().items(debitNoteCouponLineSchema).min(1).required(),
+    otherwise: Joi.forbidden(),
+  }),
+  goods_lines: Joi.when('debit_note_type', {
+    is: 'other',
+    then: Joi.array().items(debitNoteGoodsLineSchema).min(1).required(),
+    otherwise: Joi.forbidden(),
+  }),
+});
+
+export const updateDebitNoteSchema = Joi.object({
+  debit_note_type: debitNoteTypeSchema.optional(),
+  debit_note_date: Joi.string().optional().allow(null, '').isoDate(),
+  reason: Joi.string().optional().trim().min(1).max(2000),
+  edit_reason: Joi.string().required().trim().min(1).max(2000),
+  coupon_lines: Joi.array().items(debitNoteCouponLineSchema).optional(),
+  goods_lines: Joi.array().items(debitNoteGoodsLineSchema).optional(),
+});
+
+export const cancelDebitNoteSchema = Joi.object({
   reason: Joi.string().required().trim().min(1).max(2000),
 });
 

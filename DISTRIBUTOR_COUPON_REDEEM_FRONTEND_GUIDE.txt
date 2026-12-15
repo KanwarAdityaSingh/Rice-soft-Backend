@@ -1,4 +1,4 @@
-Distributor coupon redeem (invoice-scoped) — frontend guide
+Distributor coupon redeem — frontend guide
 Base: /api/v1/coupons/admin/distributorRedeem  (admin JWT)
 
 Separate from consumer programme:
@@ -8,39 +8,85 @@ Separate from consumer programme:
   - Distributor analytics: /coupons/analytics/getDistributorOverview, getRedemptionTrends?channel=distributor
 
 Purpose
-  Redeem coupons that were allotted on a confirmed sales invoice, for that invoice party (distributor).
-  No phone, no redeemer row, no promotion bonus, paid immediately with shared BULK-YYYY-MM-DD-NNNN ref.
+  Redeem coupons allotted on confirmed sales invoices (no godown transfer).
+  Party-first (recommended) or invoice-first (legacy). No phone, no redeemer, no bonus;
+  paid immediately with shared BULK-YYYY-MM-DD-NNNN ref.
+
+--- Party-first flow (recommended) ---
+
+Flow
+  1. GET /parties — worklist (parties with redeemable_coupon_count > 0)
+  2. Optional: GET /party-candidates?sales_party_id= — table of redeemable coupons (reference while typing serials)
+  3. Optional: GET /party-serial-bounds?sales_party_id= — per-batch min/max; not needed if user types full serials
+  4. POST /preview — { sales_party_id, selection }
+  5. POST /confirm — same + idempotency_key (UUID)
+
+Serial range UX (party + invoice) — NO batch picker
+  - User only enters FROM SERIAL and TO SERIAL (full serial string, e.g. SEP-2026-1909-001-000451).
+  - Do not send coupon_batch_id / batch selection in preview or confirm; the API does not accept them.
+  - Server finds both endpoints in the redeem pool (party or invoice pool).
+  - One row = all redeemable coupons from from_serial through to_serial inclusive in **pool order**
+    (sorted by coupon_batch_id, then batch_sequence) — **may span multiple batches** in one row.
+  - from_serial must not be after to_serial in that pool order (swap if needed).
+  - Disjoint spans (e.g. AUG 1–50 and SEP 100–120 with a gap): use “+ Add range” → serial_ranges.
+  - Optional UI: To dropdown can list all pool serials on or after From in pool order (not batch-filtered).
+  - Validate with POST /preview; show errors from API (e.g. endpoint not in pool, from after to).
+
+POST /preview & /confirm body (party) — serial only
+  {
+    "sales_party_id": "<uuid>",
+    "selection": {
+      "mode": "serial_ranges",
+      "ranges": [
+        { "from_serial": "SEP-2026-1909-001-000451", "to_serial": "SEP-2026-1909-001-000460" }
+      ]
+    }
+  }
+  Single range may also use mode "serial_range" with from_serial + to_serial (same rules).
+  confirm adds: "idempotency_key": "<uuid>"
+
+Preview / confirm response (party)
+  sales_party_id, party_name
+  invoice_dispatch_id / internal_invoice_number / dispatch_date — null at top level when party-scoped
+  by_batch[] — counts and totals per coupon_batch_id
+  by_invoice[] — breakdown when selection spans multiple invoices
+  coupons[] — each row includes invoice_dispatch_id + internal_invoice_number
+  from_serial, to_serial, coupon_count, total_paise
+
+Confirm extras
+  bulk_payment_reference, payout_status: "paid"
+  redemptions[] — redemptionId, publicRef, coupon_id, code, serial_number, invoice_dispatch_id, totalAmountPaise
+  debit_notes[] — per invoice: debit_note_id, debit_note_number, invoice_dispatch_id, total_debit_amount
+    (auto-posted coupon DN A/{ST}/DN/{YY-YY}/{n}, reason Coupon redemption, date = redeem date)
+
+Debit notes — full CMS spec: DEBIT_NOTE_FRONTEND_GUIDE.txt
+  Quick: GET /api/v1/debit-notes, GET /api/v1/debit-notes/:id
+
+--- Invoice-first flow (unchanged) ---
 
 Flow
   1. GET /invoices — worklist (redeemable_coupon_count > 0)
-  2. GET /candidates?invoice_dispatch_id= — all allotted linked coupons on that invoice
+  2. GET /candidates?invoice_dispatch_id=
   3. POST /preview — { invoice_dispatch_id, selection }
-  4. POST /confirm — same + idempotency_key (UUID)
+  4. POST /confirm — same + idempotency_key
 
-Selection (required mode, max 100 coupons total)
-  next_available + count — may span multiple batches on one invoice
-  serial_range + from_serial + to_serial — one batch only (endpoints must be on this invoice)
-  serial_ranges + ranges[] — multiple disjoint ranges (e.g. one batch each); use when invoice has >1 batch
+--- Selection (both flows; max 500 coupons, max 20 ranges) ---
 
-POST /preview & /confirm body
-  {
-    "invoice_dispatch_id": "<uuid>",
-    "selection": { "mode": "serial_range", "from_serial": "...", "to_serial": "..." }
-  }
-  confirm adds: "idempotency_key": "<uuid>"
+  next_available + count — first N in pool order (party pool spans batches/invoices)
+  serial_range + from_serial + to_serial — inclusive slice of pool order between endpoints (multi-batch OK)
+  serial_ranges + ranges[] — multiple disjoint slices; merged on preview/confirm
 
-Confirm response highlights
-  party_name, internal_invoice_number (read-only from invoice)
-  bulk_payment_reference, payout_status: "paid"
-  redemptions[]: redemptionId, publicRef, code, totalAmountPaise
+Rule: provide exactly one of sales_party_id OR invoice_dispatch_id on preview/confirm.
 
 Settlement history
-  GET /settlements — grouped by BULK ref + invoice
-  GET /settlements/:bulkPaymentReference — header + line items
+  GET /settlements — grouped list; each row has paid_at, dispatch_date (invoice date)
+  GET /settlements/:bulkPaymentReference
+    settlement — paid_at (redeem/paid timestamp), dispatch_date when single-invoice BULK
+    by_invoice[] — per-invoice subtotals + paid_at, dispatch_date
+  lines[] — paid_at, dispatch_date, invoice_dispatch_id, internal_invoice_number, serial_number
 
 Consumer redemptions list
   GET /coupons/admin/getAllRedemptions?redemptionChannel=distributor
-  (default redemptionChannel=consumer for existing UI)
 
 Migration
   Run 234_coupon_distributor_redeem.sql

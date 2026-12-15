@@ -1,0 +1,86 @@
+===================================================================================
+SALESMAN RESIGN / REINSTATE — FRONTEND GUIDE
+===================================================================================
+
+Run migration before use:
+  npm run migrate   (236_salesman_resignation.sql)
+
+Salesmen are long-lived master data (not financial-year scoped). Resignation keeps
+the row for commission history and reports.
+
+===================================================================================
+FIELDS ON GET / CREATE / UPDATE RESPONSES
+===================================================================================
+
+  date_of_resignation   string | null   YYYY-MM-DD when resigned; null while active
+  resignation_reason    string | null   Optional note from resign action
+  is_active             boolean         false after resign; true after reinstate
+
+Employment badge:
+  Active    — date_of_resignation is null and is_active true
+  Resigned  — date_of_resignation set (is_active false)
+
+===================================================================================
+RESIGN (preferred — do not use updateSalesman to deactivate)
+===================================================================================
+
+POST /api/v1/salesmen/:id/resign
+
+Body:
+{
+  "date_of_resignation": "2026-12-13",   // required ISO date
+  "resignation_reason": "optional text"
+}
+
+Rules:
+  - date_of_resignation >= date_of_joining when joining is set
+  - Cannot resign twice
+  - Sets is_active = false
+  - If salesman has user_id, linked app user is deactivated
+
+UI:
+  - Button on detail: "Mark resigned" (only when date_of_resignation is null)
+  - Modal: date required, reason optional, confirm
+
+===================================================================================
+REINSTATE (rehire)
+===================================================================================
+
+POST /api/v1/salesmen/:id/reinstate
+
+Body: {} or omit
+
+Clears date_of_resignation and resignation_reason; is_active true.
+Reactivates linked user when user_id is set.
+
+===================================================================================
+UPDATE SALESMAN (restrictions)
+===================================================================================
+
+POST /api/v1/salesmen/updateSalesman/:id
+
+  - is_active: false without resign → rejected (use /resign)
+  - is_active: true while resigned → rejected (use /reinstate)
+  - Resigned salesman: cannot change commission_types, assigned_areas,
+    allocated_sales_party_ids (other profile fields may still update)
+
+List:
+  GET /api/v1/salesmen/getAllSalesmen?includeInactive=true
+  to show resigned salesmen in master list.
+
+===================================================================================
+SALES SAUDA
+===================================================================================
+
+  - Pickers for new saudas: only active, non-resigned salesmen
+  - API rejects NEW assignment of resigned salesman_id on create or when
+    salesman_id changes on update
+  - Existing saudas keep their salesman_id after resign; commission ledger
+    on dispatch/credit note unchanged
+
+===================================================================================
+COMMISSION & REPORTS
+===================================================================================
+
+  - Pending/approved/paid entries for resigned salesman: still approve/pay
+  - Reports filter by transaction dates; resigned people appear in history

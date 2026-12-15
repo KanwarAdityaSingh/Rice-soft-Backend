@@ -1,0 +1,168 @@
+Debit notes — frontend integration guide
+Base: /api/v1/debit-notes  (admin JWT)
+
+Related
+  - Credit notes: /api/v1/credit-notes (mirror UX; DN is the inverse commercial doc)
+  - Distributor redeem confirm auto-creates coupon DNs — see DISTRIBUTOR_COUPON_REDEEM_FRONTEND_GUIDE.txt
+  - Migration: 235_debit_notes.sql
+
+Purpose
+  Record amounts debited to the buyer (party on the sales invoice).
+  Types: coupon (coupon redemption lines) and other (goods-style value lines like CN “other”).
+
+Document number format (same skeleton as credit note, DN instead of CN)
+  Haryana example: A/HR/DN/26-27/1
+  Delhi example:    A/DL/DN/26-27/1
+  Per state + financial year; independent series from Bill of Supply and CN.
+
+Status lifecycle
+  draft → POST /:id/confirm → posted
+  posted → POST /:id/cancel (+ reason) → cancelled
+  Auto DNs from distributor redeem are created already posted.
+
+  PUT /:id — edit draft or posted (not cancelled); edit_reason required.
+  Omit coupon_lines / goods_lines to keep existing lines; send lines to replace.
+
+--- List & detail ---
+
+GET /debit-notes
+  Query: page, limit, search (q), status (draft|posted|cancelled), debit_note_type (coupon|other),
+         invoice_dispatch_id (optional filter)
+  Row fields (paginated): id, debit_note_number, debit_note_date, debit_note_type, status, reason,
+         party_name, invoice_number, invoice_date, total_debit_amount, source_bulk_payment_reference, …
+
+GET /debit-notes/:id
+  Header + lines[] + invoice snapshot (dispatch row on response).
+  Use for print / preview screen.
+
+Header fields (detail)
+  debit_note_number, debit_note_date (YYYY-MM-DD), financial_year, serial_number
+  debit_note_type: coupon | other
+  status, reason
+  invoice_dispatch_id, sales_sauda_id
+  source_type — distributor_coupon_redemption when auto from redeem
+  source_bulk_payment_reference — BULK-YYYY-MM-DD-NNNN when auto
+  taxable_amount, cgst_amount, sgst_amount, igst_amount, total_debit_amount
+  posted_at, posted_by, cancelled_at, cancel_reason
+  invoice.party_name, invoice.internal_invoice_number, invoice.dispatch_date — buyer / invoice context
+
+--- Line types (print grid) ---
+
+line_kind = coupon  (debit_note_type = coupon)
+  UI columns — do NOT show brand, HSN, qty, rate grid for these rows:
+    Description of goods: line.description → "Coupon redemption"
+    Coupon no.: line.serial_number (show line.code if helpful)
+    Taxable amount: line.taxable_amount (₹; equals face value)
+    GST columns: typically 0 (cgst/sgst/igst on line)
+    Amount: line.final_amount
+  Backend fields: coupon_id, redemption_id optional on manual create; always set on auto DN.
+
+line_kind = goods  (debit_note_type = other)
+  Similar to credit note value lines:
+    product_alias, brand, hsn_code, quantity, rate, gst_percent
+    taxable_amount, cgst/sgst/igst, final_amount
+    invoice_dispatch_line_id ties to invoice line
+
+--- Manual create (draft) ---
+
+POST /debit-notes
+  Common:
+    invoice_dispatch_id (uuid) — confirmed sales invoice only; no godown transfer
+    debit_note_type: coupon | other
+    debit_note_date (optional ISO date; default today)
+    reason (required text)
+
+  Type coupon — body:
+  {
+    "invoice_dispatch_id": "<uuid>",
+    "debit_note_type": "coupon",
+    "reason": "Coupon redemption",
+    "coupon_lines": [
+      {
+        "serial_number": "SEP-2026-1909-001-000001",
+        "code": "ABC12345",
+        "taxable_amount": 300
+      }
+    ]
+  }
+  Optional on each line: coupon_id, redemption_id
+
+  Type other — body:
+  {
+    "invoice_dispatch_id": "<uuid>",
+    "debit_note_type": "other",
+    "reason": "Commercial adjustment",
+    "goods_lines": [
+      {
+        "invoice_dispatch_line_id": "<uuid>",
+        "debit_taxable_input": 5000,
+        "product_alias": "optional override",
+        "brand": "optional",
+        "hsn_code": "optional",
+        "quantity": 1
+      }
+    ]
+  }
+
+PUT /debit-notes/:id
+  Same fields as create (optional) + required edit_reason.
+  debit_note_type, debit_note_date, reason, coupon_lines | goods_lines.
+
+POST /debit-notes/:id/confirm — post draft (no inventory movement for DN).
+
+POST /debit-notes/:id/cancel
+  { "reason": "..." }
+
+--- Auto create from distributor coupon redeem ---
+
+When POST /api/v1/coupons/admin/distributorRedeem/confirm succeeds:
+
+  One posted coupon DN per sales invoice touched in that bulk (not one DN for whole party bulk).
+
+  Confirm response includes:
+    debit_notes[]: {
+      debit_note_id,
+      debit_note_number,
+      invoice_dispatch_id,
+      total_debit_amount
+    }
+
+  Fixed values on auto DN:
+    debit_note_type = coupon
+    reason = "Coupon redemption"
+    debit_note_date = calendar date of redemption (same as paid_at day)
+    source_type = distributor_coupon_redemption
+    source_bulk_payment_reference = bulk_payment_reference from confirm
+
+  Idempotency: retrying the same confirm idempotency_key returns same redeem result;
+    DN unique per (bulk ref + invoice) — no duplicate DNs.
+
+  CMS suggestions:
+    - On redeem success: show links “Open debit note” per debit_notes[] row
+    - On distributor settlement detail: link to DN when source_bulk_payment_reference matches
+    - Debit note list: filter debit_note_type=coupon; search by BULK ref or DN number
+
+--- UI mapping vs credit note ---
+
+                    Credit note (CN)     Debit note (DN)
+  Doc code           A/…/CN/…             A/…/DN/…
+  Buyer              invoice party        invoice party (same)
+  Coupon redeem      —                    auto DN per invoice
+  Coupon line grid   N/A                  serial + taxable only
+  Goods lines        CN types             other type only
+  Stock on post      sometimes            never (current backend)
+
+--- Errors (typical) ---
+
+  Invoice not confirmed / godown transfer → 400 on create
+  Missing lines → 400
+  Post cancelled DN → 400
+  Godown missing GST → 400 when allocating DN number
+
+--- Quick test checklist ---
+
+  [ ] Run migration 235_debit_notes.sql
+  [ ] Party redeem confirm → debit_notes.length matches distinct invoices in selection
+  [ ] GET /debit-notes/:id → coupon lines show serial_number + taxable_amount
+  [ ] Print layout: no brand/HSN/qty for coupon lines
+  [ ] Manual other DN draft → confirm → totals match goods_lines

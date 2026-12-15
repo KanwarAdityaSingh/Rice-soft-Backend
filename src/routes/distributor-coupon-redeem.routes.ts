@@ -11,6 +11,18 @@ router.get(
   distributorCouponRedeemController.listInvoices.bind(distributorCouponRedeemController)
 );
 router.get(
+  '/parties',
+  distributorCouponRedeemController.listParties.bind(distributorCouponRedeemController)
+);
+router.get(
+  '/party-serial-bounds',
+  distributorCouponRedeemController.listPartySerialBounds.bind(distributorCouponRedeemController)
+);
+router.get(
+  '/party-candidates',
+  distributorCouponRedeemController.listPartyCandidates.bind(distributorCouponRedeemController)
+);
+router.get(
   '/candidates',
   distributorCouponRedeemController.listCandidates.bind(distributorCouponRedeemController)
 );

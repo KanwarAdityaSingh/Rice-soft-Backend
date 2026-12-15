@@ -7,12 +7,14 @@ import { NotFoundError, ConflictError, ValidationError } from '../utils/errors';
 import {
   CreateSalesmanDTO,
   UpdateSalesmanDTO,
+  ResignSalesmanDTO,
   Salesman,
   SalesmanSalaryHistory,
   SalesmanSalaryType,
   SalesmanAssignedAreaResponse,
   SalesmanCustomerAllocationResponse,
 } from '../models/salesman.model';
+import { userDAO } from '../dao/user.dao';
 import { normalizeCommissionTypes } from './salesman-commission';
 import { logger } from '../utils/logger';
 
@@ -133,10 +135,98 @@ export class SalesmanService {
     return this.getSalesmanById(salesman.id);
   }
 
+  /** Resigned or inactive salesmen cannot be newly linked on sales saudas. */
+  assertAssignableToSauda(salesman: Salesman): void {
+    if (!salesman.is_active || salesman.date_of_resignation != null) {
+      throw new ValidationError(
+        'This salesman has resigned and cannot be assigned to sales saudas'
+      );
+    }
+  }
+
+  async resignSalesman(id: string, data: ResignSalesmanDTO): Promise<SalesmanDetail> {
+    const existing = await salesmanDAO.findById(id);
+    if (!existing) {
+      throw new NotFoundError('Salesman not found');
+    }
+    if (existing.date_of_resignation != null) {
+      throw new ConflictError('Salesman is already resigned');
+    }
+
+    const resignDate = String(data.date_of_resignation).slice(0, 10);
+    if (existing.date_of_joining) {
+      const joining =
+        existing.date_of_joining instanceof Date
+          ? existing.date_of_joining.toISOString().slice(0, 10)
+          : String(existing.date_of_joining).slice(0, 10);
+      if (resignDate < joining) {
+        throw new ValidationError('date_of_resignation cannot be before date_of_joining');
+      }
+    }
+
+    const updated = await salesmanDAO.markResigned(id, {
+      ...data,
+      date_of_resignation: resignDate,
+    });
+    if (!updated) {
+      throw new ConflictError('Salesman could not be resigned (already resigned or not found)');
+    }
+
+    if (updated.user_id) {
+      await userDAO.update(updated.user_id, { is_active: false, updated_by: data.updated_by });
+    }
+
+    logger.info('Salesman resigned', { salesmanId: id, date_of_resignation: resignDate });
+    return this.getSalesmanById(id);
+  }
+
+  async reinstateSalesman(id: string, updatedBy?: string): Promise<SalesmanDetail> {
+    const existing = await salesmanDAO.findById(id);
+    if (!existing) {
+      throw new NotFoundError('Salesman not found');
+    }
+    if (existing.date_of_resignation == null) {
+      throw new ConflictError('Salesman is not resigned');
+    }
+
+    const updated = await salesmanDAO.markReinstated(id, updatedBy);
+    if (!updated) {
+      throw new ConflictError('Salesman could not be reinstated');
+    }
+
+    if (updated.user_id) {
+      await userDAO.update(updated.user_id, { is_active: true, updated_by: updatedBy });
+    }
+
+    logger.info('Salesman reinstated', { salesmanId: id });
+    return this.getSalesmanById(id);
+  }
+
   async updateSalesman(id: string, salesmanData: UpdateSalesmanDTO): Promise<SalesmanDetail> {
     const existing = await salesmanDAO.findById(id);
     if (!existing) {
       throw new NotFoundError('Salesman not found');
+    }
+
+    if (salesmanData.is_active !== undefined) {
+      if (salesmanData.is_active === false && existing.date_of_resignation == null) {
+        throw new ValidationError('Use POST /salesmen/:id/resign to mark a salesman resigned');
+      }
+      if (salesmanData.is_active === true && existing.date_of_resignation != null) {
+        throw new ValidationError('Use POST /salesmen/:id/reinstate to reactivate a resigned salesman');
+      }
+    }
+
+    const isResigned = existing.date_of_resignation != null;
+    if (
+      isResigned &&
+      (salesmanData.commission_types !== undefined ||
+        salesmanData.assigned_areas !== undefined ||
+        salesmanData.allocated_sales_party_ids !== undefined)
+    ) {
+      throw new ValidationError(
+        'Cannot change commission types, areas, or customer allocations for a resigned salesman'
+      );
     }
 
     if (salesmanData.email && salesmanData.email !== existing.email) {

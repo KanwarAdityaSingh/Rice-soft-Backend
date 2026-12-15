@@ -1,0 +1,59 @@
+CREDIT NOTE — E-INVOICE (CRN) & E-WAY BILL — FRONTEND GUIDE
+============================================================
+
+Compliance is on POSTED credit notes only. Draft / cancelled: hide generate actions.
+
+GET credit note detail includes:
+  compliance          — { e_invoice: { eligible, reason }, e_way_bill: { eligible, reason }, … }
+  e_invoice           — CRN IRN row or null
+  e_way_bills         — array (inward return bills)
+  original_dispatch_e_invoice — { irn, ack… } from parent sales invoice
+
+API (base /api/v1/credit-notes/:id)
+-----------------------------------
+GET    /e-invoice              → CRN/IRN or null (200)
+POST   /e-invoice              → generate CRN (idempotent; no body)
+GET    /e-way-bill             → list EWBs for this CN
+POST   /e-way-bill/preview     → body: vehicle_number?, distance_km?, route?, transporter_id?
+POST   /e-way-bill             → same body as preview; vehicle + distance required
+POST   /e-way-bill/cancel      → body: reason_of_cancel, cancel_remark
+
+When to show buttons (use compliance flags)
+-------------------------------------------
+E-invoice (CRN):  compliance.e_invoice.eligible === true
+E-way bill:       compliance.e_way_bill.eligible === true
+
+By credit note type (backend enforces same rules):
+  rate_difference, commercial_discount, other     → CRN only
+  short_quantity, destroy (damaged)               → CRN only
+  sales_return_*, quality_issue, damaged (non-destroy) → CRN + optional inward EWB
+
+B2B prerequisite
+----------------
+If buyer has a real GSTIN, original invoice must already have IRN
+(compliance blocks with message to generate invoice e-invoice first).
+
+Order of operations (UX)
+------------------------
+1. Confirm sales invoice dispatch
+2. Generate INV e-invoice on dispatch (existing flow)
+3. Create & post credit note
+4. Generate CRN e-invoice on credit note
+5. For returns: preview → generate inward e-way bill
+
+Edit / cancel guards
+--------------------
+- Cannot PUT edit CN after CRN/IRN exists (409)
+- Cannot cancel posted CN while CRN or active EWB exists
+
+Preview UI
+----------
+E-way preview shape mirrors invoice dispatch preview but:
+  consignor = customer (ship-to)
+  consignee = receiving godown (seller)
+  document_type = "Credit Note"
+  masters_india_payload.supply_type = "Inward"
+
+Errors
+------
+Show API message text from Masters India / validation (missing HSN, pincode, no original IRN, etc.)

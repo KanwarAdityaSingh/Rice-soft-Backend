@@ -21,6 +21,7 @@ export const INVOICE_NUMBER_NEW_FORMAT_FY_START = 2026;
 export const INVOICE_DOCUMENT_TYPE_BOS = 'BOS';
 /** Credit-note series uses the same A/{ST}/…/{YY-YY}/{n} pattern with CN instead of B. */
 export const INVOICE_DOCUMENT_TYPE_CN = 'CN';
+export const INVOICE_DOCUMENT_TYPE_DN = 'DN';
 
 /** GSTIN first-2-digit state code → short alpha used in invoice numbers */
 export const GST_STATE_CODE_TO_INVOICE_ALPHA: Record<string, string> = {
@@ -108,6 +109,19 @@ export function parseCreditNoteDocumentNumber(
   const modern = raw.match(/^A\/(HR|DL)\/CN\/\d{2}-\d{2}\/(\d+)$/i);
   if (!modern) return null;
   return { stateAlpha: modern[1].toUpperCase(), sequence: parseInt(modern[2], 10) };
+}
+
+/**
+ * Debit note number: A/HR/DN/26-27/32 (same skeleton as credit note, DN not CN).
+ * Independent per-state sequence from invoices.
+ */
+export function formatDebitNoteDocumentNumber(params: {
+  stateAlpha: string;
+  financialYearLabel: string;
+  sequence: number;
+}): string {
+  const shortFy = shortFinancialYearLabel(params.financialYearLabel);
+  return `A/${params.stateAlpha}/DN/${shortFy}/${params.sequence}`;
 }
 
 /**

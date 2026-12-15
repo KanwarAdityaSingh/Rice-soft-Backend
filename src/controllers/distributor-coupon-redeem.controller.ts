@@ -10,6 +10,7 @@ import {
 import {
   distributorRedeemConfirmSchema,
   distributorRedeemInvoiceListQuerySchema,
+  distributorRedeemPartyListQuerySchema,
   distributorRedeemPreviewSchema,
   distributorSettlementListQuerySchema,
 } from '../utils/coupon.validators';
@@ -37,6 +38,56 @@ export class DistributorCouponRedeemController {
     }
   }
 
+  async listParties(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
+    try {
+      const query = validate<{
+        search?: string;
+        q?: string;
+        page?: number;
+        limit?: number;
+      }>(distributorRedeemPartyListQuerySchema, req.query);
+      const { page, limit } = parsePaginationQuery(query);
+      const result = await distributorCouponRedeemService.listParties({
+        search: parseSearchQuery(query),
+        page,
+        limit,
+      });
+      return ResponseHandler.success(res, result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async listPartySerialBounds(
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<Response | void> {
+    try {
+      const salesPartyId = String(req.query.sales_party_id ?? '');
+      if (!salesPartyId) {
+        return ResponseHandler.error(res, 'sales_party_id is required', 400);
+      }
+      const result = await distributorCouponRedeemService.listPartySerialBounds(salesPartyId);
+      return ResponseHandler.success(res, result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async listPartyCandidates(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
+    try {
+      const salesPartyId = String(req.query.sales_party_id ?? '');
+      if (!salesPartyId) {
+        return ResponseHandler.error(res, 'sales_party_id is required', 400);
+      }
+      const result = await distributorCouponRedeemService.listPartyCandidates(salesPartyId);
+      return ResponseHandler.success(res, result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async listCandidates(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
     try {
       const invoiceDispatchId = String(req.query.invoice_dispatch_id ?? '');
@@ -53,13 +104,15 @@ export class DistributorCouponRedeemController {
   async preview(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
     try {
       const body = validate<{
-        invoice_dispatch_id: string;
+        invoice_dispatch_id?: string;
+        sales_party_id?: string;
         selection: DistributorRedeemSelection;
       }>(distributorRedeemPreviewSchema, req.body);
-      const result = await distributorCouponRedeemService.preview(
-        body.invoice_dispatch_id,
-        body.selection
-      );
+      const result = await distributorCouponRedeemService.preview({
+        invoice_dispatch_id: body.invoice_dispatch_id,
+        sales_party_id: body.sales_party_id,
+        selection: body.selection,
+      });
       return ResponseHandler.success(res, result, 'Distributor redeem preview');
     } catch (error) {
       next(error);

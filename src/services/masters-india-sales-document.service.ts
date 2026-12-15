@@ -91,7 +91,7 @@ export interface SalesDocumentContext {
   vehicleNumber: string | null;
 }
 
-function formatDocumentDate(value: Date | string | null | undefined): string {
+export function formatMastersIndiaDocumentDate(value: Date | string | null | undefined): string {
   const d = value ? new Date(value) : new Date();
   const day = String(d.getDate()).padStart(2, '0');
   const month = String(d.getMonth() + 1).padStart(2, '0');
@@ -99,7 +99,7 @@ function formatDocumentDate(value: Date | string | null | undefined): string {
   return `${day}/${month}/${year}`;
 }
 
-function addressParts(addr: Address | null | undefined) {
+export function mastersIndiaAddressParts(addr: Address | null | undefined) {
   return {
     address1: (addr?.street || '').slice(0, 100),
     address2: '',
@@ -124,7 +124,7 @@ function normalizeAddress(value: unknown): Address | null {
 }
 
 /** First address that has a 6-digit pincode; otherwise first non-null; otherwise null. */
-function pickAddress(...candidates: Array<Address | null | undefined>): Address | null {
+export function pickMastersIndiaAddress(...candidates: Array<Address | null | undefined>): Address | null {
   const normalized = candidates.map(normalizeAddress).filter((a): a is Address => a != null);
   if (normalized.length === 0) return null;
   const withPin = normalized.find((a) => (a.pincode || '').replace(/\D/g, '').length === 6);
@@ -310,13 +310,13 @@ export async function loadSalesDocumentContext(
   }
 
   const partyAddress = normalizeAddress(salesParty.address);
-  const shipFromAddress = pickAddress(godown.address);
+  const shipFromAddress = pickMastersIndiaAddress(godown.address);
   if (!shipFromAddress) {
     throw new BadRequestError('Godown address with pincode is required for e-invoice / e-way bill');
   }
 
   // Bill-to: sauda billing → sales party master
-  const billToAddress = pickAddress(sauda.billing_address, partyAddress);
+  const billToAddress = pickMastersIndiaAddress(sauda.billing_address, partyAddress);
   if (!billToAddress) {
     throw new BadRequestError(
       'Billing address is required (set on sales sauda or sales party) for e-invoice / e-way bill'
@@ -324,7 +324,11 @@ export async function loadSalesDocumentContext(
   }
 
   // Ship-to: sauda delivery → billing → sales party master
-  const shipToAddress = pickAddress(sauda.delivery_address, sauda.billing_address, partyAddress);
+  const shipToAddress = pickMastersIndiaAddress(
+    sauda.delivery_address,
+    sauda.billing_address,
+    partyAddress
+  );
   if (!shipToAddress) {
     throw new BadRequestError(
       'Delivery address is required (set on sales sauda or sales party) for e-invoice / e-way bill'
@@ -347,7 +351,7 @@ export async function loadSalesDocumentContext(
     sellerGstin,
     buyerGstin,
     documentNumber: dispatch.internal_invoice_number,
-    documentDate: formatDocumentDate(dispatch.dispatch_date),
+    documentDate: formatMastersIndiaDocumentDate(dispatch.dispatch_date),
     interState: isInterStateSupply(sellerGstin, buyerGstin),
     totals: {
       taxable: round2(taxable),
@@ -366,8 +370,8 @@ export async function loadSalesDocumentContext(
 
 export function buildEInvoicePayload(ctx: SalesDocumentContext): Record<string, unknown> {
   // Seller = ship-from (godown); buyer address = bill-to
-  const sellerAddr = addressParts(ctx.shipFromAddress);
-  const buyerAddr = addressParts(ctx.billToAddress);
+  const sellerAddr = mastersIndiaAddressParts(ctx.shipFromAddress);
+  const buyerAddr = mastersIndiaAddressParts(ctx.billToAddress);
 
   return {
     user_gstin: ctx.sellerGstin,
@@ -439,8 +443,8 @@ export function buildEWayBillPayload(
   distanceKm: number | null
 ): Record<string, unknown> {
   // Consignor = ship-from (godown); consignee = ship-to (delivery)
-  const sellerAddr = addressParts(ctx.shipFromAddress);
-  const buyerAddr = addressParts(ctx.shipToAddress);
+  const sellerAddr = mastersIndiaAddressParts(ctx.shipFromAddress);
+  const buyerAddr = mastersIndiaAddressParts(ctx.shipToAddress);
 
   const payload: Record<string, unknown> = {
     userGstin: ctx.sellerGstin,

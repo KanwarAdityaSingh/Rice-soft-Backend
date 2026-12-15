@@ -3,6 +3,7 @@ import {
   Salesman,
   CreateSalesmanDTO,
   UpdateSalesmanDTO,
+  ResignSalesmanDTO,
   Address,
   BankDetails,
 } from '../models/salesman.model';
@@ -22,7 +23,8 @@ const COLUMNS = `
   kyc_verification_details, is_verified, verified_at,
   salary_type, basic_salary, salary_effective_from,
   commission_types,
-  is_active, user_id, created_at, updated_at, created_by, updated_by`;
+  is_active, date_of_resignation, resignation_reason,
+  user_id, created_at, updated_at, created_by, updated_by`;
 
 function transformSalesman(row: Salesman): Salesman {
   return {
@@ -36,6 +38,8 @@ function transformSalesman(row: Salesman): Salesman {
     kyc_verification_details: parseEntityKycDetails(row.kyc_verification_details),
     basic_salary: row.basic_salary != null ? Number(row.basic_salary) : null,
     commission_types: Array.isArray(row.commission_types) ? row.commission_types : [],
+    date_of_resignation: row.date_of_resignation ?? null,
+    resignation_reason: row.resignation_reason ?? null,
   };
 }
 
@@ -282,6 +286,42 @@ export class SalesmanDAO {
        WHERE id = $1
        RETURNING ${COLUMNS}`,
       [id, message]
+    );
+    return result.rows[0] ? transformSalesman(result.rows[0]) : null;
+  }
+
+  async markResigned(id: string, data: ResignSalesmanDTO): Promise<Salesman | null> {
+    const reason =
+      data.resignation_reason != null && String(data.resignation_reason).trim() !== ''
+        ? String(data.resignation_reason).trim().slice(0, 2000)
+        : null;
+    const result = await db.query<Salesman>(
+      `UPDATE salesmen
+       SET is_active = false,
+           date_of_resignation = $2::date,
+           resignation_reason = $3,
+           updated_by = $4,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1
+         AND date_of_resignation IS NULL
+       RETURNING ${COLUMNS}`,
+      [id, data.date_of_resignation, reason, data.updated_by ?? null]
+    );
+    return result.rows[0] ? transformSalesman(result.rows[0]) : null;
+  }
+
+  async markReinstated(id: string, updatedBy?: string): Promise<Salesman | null> {
+    const result = await db.query<Salesman>(
+      `UPDATE salesmen
+       SET is_active = true,
+           date_of_resignation = NULL,
+           resignation_reason = NULL,
+           updated_by = $2,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1
+         AND date_of_resignation IS NOT NULL
+       RETURNING ${COLUMNS}`,
+      [id, updatedBy ?? null]
     );
     return result.rows[0] ? transformSalesman(result.rows[0]) : null;
   }

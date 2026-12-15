@@ -3,6 +3,7 @@ import { salesSaudaDAO } from '../dao/sales-sauda.dao';
 import { salesSaudaLineDAO } from '../dao/sales-sauda-line.dao';
 import { salesPartyDAO } from '../dao/sales-party.dao';
 import { salesmanDAO } from '../dao/salesman.dao';
+import { salesmanService } from './salesman.service';
 import { brokerDAO } from '../dao/broker.dao';
 import { productDAO } from '../dao/product.dao';
 import { packagingDAO } from '../dao/packaging.dao';
@@ -391,6 +392,24 @@ export class SalesSaudaService {
     return salesman;
   }
 
+  /**
+   * Reject newly assigning a resigned/inactive salesman.
+   * Keeping the same salesman_id on an existing sauda is allowed after resign.
+   */
+  private async assertSalesmanAssignable(
+    salesmanId: string | null | undefined,
+    previousSalesmanId?: string | null
+  ) {
+    if (salesmanId == null) return null;
+    const salesman = await this.assertSalesmanExists(salesmanId);
+    if (!salesman) return null;
+    if (previousSalesmanId != null && previousSalesmanId === salesmanId) {
+      return salesman;
+    }
+    salesmanService.assertAssignableToSauda(salesman);
+    return salesman;
+  }
+
   private async assertBrokerExists(brokerId: string | null | undefined) {
     if (brokerId == null) return null;
     const broker = await brokerDAO.findById(brokerId);
@@ -726,7 +745,7 @@ export class SalesSaudaService {
     }
   > {
     const ctx = await this.resolveMovementContext(data, undefined, userId);
-    await this.assertSalesmanExists(data.salesman_id);
+    await this.assertSalesmanAssignable(data.salesman_id);
     await this.assertBrokerExists(data.broker_id);
 
     const lines = data.lines ?? [];
@@ -829,7 +848,7 @@ export class SalesSaudaService {
       data.broker_id !== undefined ? data.broker_id ?? null : existing.broker_id;
 
     if (data.salesman_id !== undefined) {
-      await this.assertSalesmanExists(data.salesman_id);
+      await this.assertSalesmanAssignable(data.salesman_id, existing.salesman_id);
     }
     if (data.broker_id !== undefined) {
       await this.assertBrokerExists(data.broker_id);

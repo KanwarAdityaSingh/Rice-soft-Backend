@@ -7,6 +7,8 @@ import {
   validate,
   createSalesmanSchema,
   updateSalesmanSchema,
+  resignSalesmanSchema,
+  reinstateSalesmanSchema,
   uuidSchema,
 } from '../utils/validators';
 import {
@@ -18,6 +20,7 @@ import {
 import {
   CreateSalesmanDTO,
   UpdateSalesmanDTO,
+  ResignSalesmanDTO,
   Salesman,
   SalesmanResponse,
   SalesmanSalaryHistoryResponse,
@@ -63,6 +66,8 @@ function toResponse(
     email: salesman.email,
     date_of_birth: toDateString(salesman.date_of_birth),
     date_of_joining: toDateString(salesman.date_of_joining),
+    date_of_resignation: toDateString(salesman.date_of_resignation),
+    resignation_reason: salesman.resignation_reason ?? null,
     designation: salesman.designation ?? null,
     aadhar_number: salesman.aadhar_number ?? null,
     pan_number: salesman.pan_number ?? null,
@@ -422,6 +427,39 @@ export class SalesmanController {
         'Bank details verified and saved',
         200,
         bankVerificationSuccessExtras(verifyResult)
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async resign(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
+    try {
+      const id = validate<string>(uuidSchema, req.params.id);
+      const body = validate<ResignSalesmanDTO>(resignSalesmanSchema, req.body);
+      if (req.user?.userId) {
+        body.updated_by = req.user.userId;
+      }
+      const salesman = await salesmanService.resignSalesman(id, body);
+      return ResponseHandler.success(
+        res,
+        toResponse(salesman, { includeRelations: true }),
+        'Salesman resigned successfully'
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async reinstate(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
+    try {
+      validate(reinstateSalesmanSchema, req.body ?? {});
+      const id = validate<string>(uuidSchema, req.params.id);
+      const salesman = await salesmanService.reinstateSalesman(id, req.user?.userId);
+      return ResponseHandler.success(
+        res,
+        toResponse(salesman, { includeRelations: true }),
+        'Salesman reinstated successfully'
       );
     } catch (error) {
       next(error);

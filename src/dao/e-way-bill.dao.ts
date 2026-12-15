@@ -35,6 +35,14 @@ export class EWayBillDAO {
     return result.rows;
   }
 
+  async findByCreditNoteId(creditNoteId: string): Promise<EWayBill[]> {
+    const result = await db.query<EWayBill>(
+      `SELECT ${EWAY_BILL_COLUMNS} FROM e_way_bills WHERE credit_note_id = $1 ORDER BY created_at DESC`,
+      [creditNoteId]
+    );
+    return result.rows;
+  }
+
   /** Latest e-way bill per dispatch id (one row each). Missing ids are omitted. */
   async findLatestByInvoiceDispatchIds(invoiceDispatchIds: string[]): Promise<EWayBill[]> {
     if (invoiceDispatchIds.length === 0) return [];

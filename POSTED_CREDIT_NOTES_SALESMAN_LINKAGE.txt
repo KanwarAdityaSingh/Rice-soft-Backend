@@ -1,0 +1,30 @@
+Posted credit notes → parent invoice → sales sauda → salesman
+==============================================================
+Source: local DB snapshot.
+All 13 posted CNs have salesman_id = null on the parent sales sauda.
+
+Credit note          | Type                   | CN date    | Amount (₹) | Invoice            | Invoice date | Party                            | Sauda   | Salesman
+---------------------|------------------------|------------|------------|--------------------|--------------|----------------------------------|---------|----------
+A/HR/CN/26-27/13     | sales_return_partial   | 2026-12-08 | 1,320      | A/HR/B/26-27/248   | 2026-11-09   | Bany Traders                     | SO-577  | (none)
+A/HR/CN/26-27/12     | rate_difference        | 2026-12-05 | 42,900     | A/HR/B/26-27/217   | 2026-10-24   | Bright Marketing                 | SO-506  | (none)
+A/HR/CN/26-27/11     | sales_return_partial   | 2026-12-02 | 216,450    | A/HR/B/26-27/152   | 2026-09-08   | Kanipura Traders                 | SO-321  | (none)
+A/HR/CN/26-27/10     | sales_return_partial   | 2026-12-02 | 144,300    | A/HR/B/26-27/259   | 2026-11-13   | Bright Marketing                 | SO-591  | (none)
+A/HR/CN/26-27/9      | sales_return_partial   | 2026-12-02 | 144,300    | A/HR/B/26-27/217   | 2026-10-24   | Bright Marketing                 | SO-506  | (none)
+A/HR/CN/26-27/8      | sales_return_partial   | 2026-11-26 | 219,336    | A/HR/B/26-27/152   | 2026-09-08   | Kanipura Traders                 | SO-321  | (none)
+A/HR/CN/26-27/7      | sales_return_partial   | 2026-11-26 | 424,242    | A/HR/B/26-27/204   | 2026-10-19   | Kanipura Traders                 | SO-473  | (none)
+A/HR/CN/26-27/6      | sales_return_partial   | 2026-11-25 | 187,590    | A/HR/B/26-27/225   | 2026-10-29   | Bright Marketing                 | SO-527  | (none)
+A/HR/CN/26-27/5      | sales_return_partial   | 2026-11-15 | 245,310    | A/HR/B/26-27/225   | 2026-10-29   | Bright Marketing                 | SO-527  | (none)
+A/HR/CN/26-27/4      | sales_return_partial   | 2026-11-13 | 268,398    | A/HR/B/26-27/112   | 2026-08-08   | Sheen Veen Trades                | SO-245  | (none)
+A/HR/CN/26-27/3      | sales_return_partial   | 2026-11-13 | 259,350    | A/HR/B/26-27/227   | 2026-11-02   | Dharam Chand Pardeep Kumar Jain  | SO-538  | (none)
+A/HR/CN/26-27/2      | sales_return_partial   | 2026-06-19 | 28,350     | A/HR/B/26-27/59    | 2026-06-19   | Hari Har Advertising             | SO-085  | (none)
+A/HR/CN/26-27/1      | sales_return_partial   | 2026-06-20 | 38,250     | A/HR/B/26-27/22    | 2026-04-17   | SIDDHART TRADING                 | SO-037  | (none)
+
+Chain
+-----
+Credit note → invoice_dispatch (original sales invoice) → sales_sauda → salesman_id (optional)
+
+Note
+----
+Salesperson reports (monthly, returns, outstanding, commission) only include credit notes
+whose parent sales sauda has salesman_id set. With salesman = (none) on all rows above,
+these CNs do not appear in salesman-scoped reports.

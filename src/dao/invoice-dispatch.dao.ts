@@ -367,7 +367,7 @@ export class InvoiceDispatchDAO {
 
   /**
    * Confirmed sale invoices past the 3-day IST grace with neither receiving
-   * nor bilti/LR uploaded. Either file clears the next-invoice gate.
+   * nor bilti/LR uploaded. Used for soft UI warnings only (create is not blocked).
    */
   async findOverdueDocumentDispatches(): Promise<InvoiceDispatch[]> {
     const result = await db.query<InvoiceDispatch>(

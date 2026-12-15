@@ -1,4 +1,5 @@
 import { db } from '../database/connection';
+import { QUANTITY_RETURN_SQL_IN } from '../constants/credit-note';
 import { salesmanDAO } from '../dao/salesman.dao';
 import { salesmanCommissionEntryDAO } from '../dao/salesman-commission-entry.dao';
 import { NotFoundError, ValidationError } from '../utils/errors';
@@ -10,15 +11,28 @@ export interface MonthlySalespersonReport {
   to: string | null;
   customer_count: number;
   order_count: number;
+  /** Net of confirmed dispatches minus posted credit notes in the same date window. */
   total_bags: number;
   total_quantity: number;
   total_sale_amount: number;
+  gross_bags: number;
+  gross_quantity: number;
+  gross_sale_amount: number;
+  credit_bags: number;
+  credit_quantity: number;
+  credit_amount: number;
   new_customers_added: number;
   by_rice_quality: Array<{
     rice_type: string | null;
     bags: number;
     quantity: number;
     sale_amount: number;
+    gross_bags: number;
+    gross_quantity: number;
+    gross_sale_amount: number;
+    credit_bags: number;
+    credit_quantity: number;
+    credit_amount: number;
   }>;
 }
 
@@ -44,9 +58,30 @@ export interface OutstandingReportRow {
   invoice_date: string | null;
   due_date: string | null;
   payment_terms: string | null;
+  /** Confirmed invoice line total. */
+  invoice_amount: number;
+  /** Posted credit notes against this invoice. */
+  credit_amount: number;
+  /** invoice_amount − credit_amount (payments not tracked yet). */
   outstanding_amount: number;
   ageing_days: number;
   ageing_bucket: string;
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function round3(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
+
+function netNonNegative(gross: number, credit: number): number {
+  return Math.max(0, round3(gross - credit));
+}
+
+function netMoney(gross: number, credit: number): number {
+  return Math.max(0, round2(gross - credit));
 }
 
 function requireSalesmanId(salesmanId?: string): string {
@@ -84,6 +119,18 @@ export class SalesmanReportService {
       params.push(filters.to);
     }
 
+    const cnParams: unknown[] = [salesmanId];
+    let cnDateFilter = '';
+    let ci = 2;
+    if (filters.from) {
+      cnDateFilter += ` AND COALESCE(cn.credit_note_date, cn.created_at::date) >= $${ci++}::date`;
+      cnParams.push(filters.from);
+    }
+    if (filters.to) {
+      cnDateFilter += ` AND COALESCE(cn.credit_note_date, cn.created_at::date) <= $${ci++}::date`;
+      cnParams.push(filters.to);
+    }
+
     const summary = await db.query<{
       customer_count: string;
       order_count: string;
@@ -107,7 +154,45 @@ export class SalesmanReportService {
       params
     );
 
-    const byQuality = await db.query<{
+    // Posted CNs in the same calendar window (by credit_note_date).
+    // Qty/bags only for quantity-return types; amount for all posted CN types.
+    const credits = await db.query<{
+      credit_bags: string;
+      credit_quantity: string;
+      credit_amount: string;
+    }>(
+      `SELECT
+         COALESCE(SUM(
+           CASE
+             WHEN cn.credit_note_type IN (${QUANTITY_RETURN_SQL_IN})
+               AND pkg.holding_capacity IS NOT NULL AND pkg.holding_capacity > 0
+             THEN ROUND(
+               COALESCE(cnl.quantity_credited, cnl.quantity_returned) / pkg.holding_capacity
+             )
+             ELSE 0
+           END
+         ), 0)::text AS credit_bags,
+         COALESCE(SUM(
+           CASE
+             WHEN cn.credit_note_type IN (${QUANTITY_RETURN_SQL_IN})
+             THEN COALESCE(cnl.quantity_credited, cnl.quantity_returned)
+             ELSE 0
+           END
+         ), 0)::text AS credit_quantity,
+         COALESCE(SUM(cnl.final_amount), 0)::text AS credit_amount
+       FROM credit_notes cn
+       JOIN sales_saudas ss ON ss.id = cn.sales_sauda_id
+       JOIN credit_note_lines cnl ON cnl.credit_note_id = cn.id
+       LEFT JOIN invoice_dispatch_lines dl ON dl.id = cnl.invoice_dispatch_line_id
+       LEFT JOIN packaging pkg ON pkg.id = dl.packaging_id
+       WHERE cn.status = 'posted'
+         AND ss.salesman_id = $1
+         AND ss.movement_type = 'sale'
+         ${cnDateFilter}`,
+      cnParams
+    );
+
+    const byQualityGross = await db.query<{
       rice_type: string | null;
       bags: string;
       quantity: string;
@@ -129,6 +214,46 @@ export class SalesmanReportService {
        GROUP BY p.rice_type
        ORDER BY p.rice_type NULLS LAST`,
       params
+    );
+
+    const byQualityCredit = await db.query<{
+      rice_type: string | null;
+      bags: string;
+      quantity: string;
+      credit_amount: string;
+    }>(
+      `SELECT
+         p.rice_type,
+         COALESCE(SUM(
+           CASE
+             WHEN cn.credit_note_type IN (${QUANTITY_RETURN_SQL_IN})
+               AND pkg.holding_capacity IS NOT NULL AND pkg.holding_capacity > 0
+             THEN ROUND(
+               COALESCE(cnl.quantity_credited, cnl.quantity_returned) / pkg.holding_capacity
+             )
+             ELSE 0
+           END
+         ), 0)::text AS bags,
+         COALESCE(SUM(
+           CASE
+             WHEN cn.credit_note_type IN (${QUANTITY_RETURN_SQL_IN})
+             THEN COALESCE(cnl.quantity_credited, cnl.quantity_returned)
+             ELSE 0
+           END
+         ), 0)::text AS quantity,
+         COALESCE(SUM(cnl.final_amount), 0)::text AS credit_amount
+       FROM credit_notes cn
+       JOIN sales_saudas ss ON ss.id = cn.sales_sauda_id
+       JOIN credit_note_lines cnl ON cnl.credit_note_id = cn.id
+       LEFT JOIN products p ON p.id = cnl.product_id
+       LEFT JOIN invoice_dispatch_lines dl ON dl.id = cnl.invoice_dispatch_line_id
+       LEFT JOIN packaging pkg ON pkg.id = dl.packaging_id
+       WHERE cn.status = 'posted'
+         AND ss.salesman_id = $1
+         AND ss.movement_type = 'sale'
+         ${cnDateFilter}
+       GROUP BY p.rice_type`,
+      cnParams
     );
 
     // New customers: first confirmed sale for this salesman falls in period
@@ -162,6 +287,58 @@ export class SalesmanReportService {
     );
 
     const row = summary.rows[0];
+    const creditRow = credits.rows[0];
+    const grossBags = Number(row?.total_bags ?? 0);
+    const grossQty = Number(row?.total_quantity ?? 0);
+    const grossAmt = Number(row?.total_sale_amount ?? 0);
+    const creditBags = Number(creditRow?.credit_bags ?? 0);
+    const creditQty = Number(creditRow?.credit_quantity ?? 0);
+    const creditAmt = Number(creditRow?.credit_amount ?? 0);
+
+    const creditByRice = new Map(
+      byQualityCredit.rows.map((r) => [
+        r.rice_type,
+        {
+          bags: Number(r.bags),
+          quantity: Number(r.quantity),
+          credit_amount: Number(r.credit_amount),
+        },
+      ])
+    );
+    const riceKeys = new Set<string | null>([
+      ...byQualityGross.rows.map((r) => r.rice_type),
+      ...byQualityCredit.rows.map((r) => r.rice_type),
+    ]);
+    const grossByRice = new Map(
+      byQualityGross.rows.map((r) => [
+        r.rice_type,
+        {
+          bags: Number(r.bags),
+          quantity: Number(r.quantity),
+          sale_amount: Number(r.sale_amount),
+        },
+      ])
+    );
+
+    const by_rice_quality = [...riceKeys]
+      .sort((a, b) => String(a ?? '').localeCompare(String(b ?? '')))
+      .map((rice_type) => {
+        const g = grossByRice.get(rice_type) ?? { bags: 0, quantity: 0, sale_amount: 0 };
+        const c = creditByRice.get(rice_type) ?? { bags: 0, quantity: 0, credit_amount: 0 };
+        return {
+          rice_type,
+          bags: netNonNegative(g.bags, c.bags),
+          quantity: netNonNegative(g.quantity, c.quantity),
+          sale_amount: netMoney(g.sale_amount, c.credit_amount),
+          gross_bags: g.bags,
+          gross_quantity: g.quantity,
+          gross_sale_amount: g.sale_amount,
+          credit_bags: c.bags,
+          credit_quantity: c.quantity,
+          credit_amount: c.credit_amount,
+        };
+      });
+
     return {
       salesman_id: salesmanId,
       salesman_name: salesman.name,
@@ -169,16 +346,17 @@ export class SalesmanReportService {
       to: filters.to ?? null,
       customer_count: Number(row?.customer_count ?? 0),
       order_count: Number(row?.order_count ?? 0),
-      total_bags: Number(row?.total_bags ?? 0),
-      total_quantity: Number(row?.total_quantity ?? 0),
-      total_sale_amount: Number(row?.total_sale_amount ?? 0),
+      total_bags: netNonNegative(grossBags, creditBags),
+      total_quantity: netNonNegative(grossQty, creditQty),
+      total_sale_amount: netMoney(grossAmt, creditAmt),
+      gross_bags: grossBags,
+      gross_quantity: grossQty,
+      gross_sale_amount: grossAmt,
+      credit_bags: creditBags,
+      credit_quantity: creditQty,
+      credit_amount: creditAmt,
       new_customers_added: Number(newCustomers.rows[0]?.count ?? 0),
-      by_rice_quality: byQuality.rows.map((r) => ({
-        rice_type: r.rice_type,
-        bags: Number(r.bags),
-        quantity: Number(r.quantity),
-        sale_amount: Number(r.sale_amount),
-      })),
+      by_rice_quality,
     };
   }
 
@@ -204,6 +382,12 @@ export class SalesmanReportService {
       total_bags: number;
       total_quantity: number;
       total_sale_amount: number;
+      gross_bags: number;
+      gross_quantity: number;
+      gross_sale_amount: number;
+      credit_bags: number;
+      credit_quantity: number;
+      credit_amount: number;
     };
     rows: unknown[];
   }> {
@@ -237,6 +421,37 @@ export class SalesmanReportService {
       ${dateFilter}
     `;
 
+    const lineCreditJoin = `
+      LEFT JOIN (
+        SELECT
+          cnl.invoice_dispatch_line_id,
+          COALESCE(SUM(
+            CASE
+              WHEN cn.credit_note_type IN (${QUANTITY_RETURN_SQL_IN})
+                AND pkg.holding_capacity IS NOT NULL AND pkg.holding_capacity > 0
+              THEN ROUND(
+                COALESCE(cnl.quantity_credited, cnl.quantity_returned) / pkg.holding_capacity
+              )
+              ELSE 0
+            END
+          ), 0) AS credit_bags,
+          COALESCE(SUM(
+            CASE
+              WHEN cn.credit_note_type IN (${QUANTITY_RETURN_SQL_IN})
+              THEN COALESCE(cnl.quantity_credited, cnl.quantity_returned)
+              ELSE 0
+            END
+          ), 0) AS credit_quantity,
+          COALESCE(SUM(cnl.final_amount), 0) AS credit_amount
+        FROM credit_notes cn
+        JOIN credit_note_lines cnl ON cnl.credit_note_id = cn.id
+        LEFT JOIN invoice_dispatch_lines idl ON idl.id = cnl.invoice_dispatch_line_id
+        LEFT JOIN packaging pkg ON pkg.id = idl.packaging_id
+        WHERE cn.status = 'posted'
+        GROUP BY cnl.invoice_dispatch_line_id
+      ) cn_agg ON cn_agg.invoice_dispatch_line_id = dl.id
+    `;
+
     if (view === 'lines') {
       const params = [...baseParams];
       let riceFilter = '';
@@ -262,6 +477,9 @@ export class SalesmanReportService {
         quantity: string;
         rate: string;
         sale_amount: string;
+        credit_bags: string;
+        credit_quantity: string;
+        credit_amount: string;
       }>(
         `SELECT
            d.id AS invoice_dispatch_id,
@@ -279,12 +497,16 @@ export class SalesmanReportService {
            dl.packet_count::text AS bags,
            dl.quantity::text AS quantity,
            dl.rate::text AS rate,
-           dl.amount::text AS sale_amount
+           dl.amount::text AS sale_amount,
+           COALESCE(cn_agg.credit_bags, 0)::text AS credit_bags,
+           COALESCE(cn_agg.credit_quantity, 0)::text AS credit_quantity,
+           COALESCE(cn_agg.credit_amount, 0)::text AS credit_amount
          FROM invoice_dispatches d
          JOIN sales_saudas ss ON ss.id = d.sales_sauda_id
          JOIN invoice_dispatch_lines dl ON dl.invoice_dispatch_id = d.id
          JOIN products p ON p.id = dl.product_id
          LEFT JOIN sales_parties sp ON sp.id = ss.sales_party_id
+         ${lineCreditJoin}
          WHERE ${baseWhere}
            ${riceFilter}
          ORDER BY COALESCE(d.dispatch_date, d.created_at::date) DESC,
@@ -293,24 +515,45 @@ export class SalesmanReportService {
         params
       );
 
-      const rows = result.rows.map((r) => ({
-        invoice_dispatch_id: r.invoice_dispatch_id,
-        invoice_dispatch_line_id: r.invoice_dispatch_line_id,
-        invoice_number: r.invoice_number,
-        dispatch_date: r.dispatch_date,
-        sales_sauda_id: r.sales_sauda_id,
-        order_number: r.order_number,
-        sales_party_id: r.sales_party_id,
-        party_name: r.party_name,
-        product_id: r.product_id,
-        product_name: r.product_name,
-        rice_type: r.rice_type,
-        packaging_id: r.packaging_id,
-        bags: r.bags != null ? Number(r.bags) : 0,
-        quantity: Number(r.quantity),
-        rate: Number(r.rate),
-        sale_amount: Number(r.sale_amount),
-      }));
+      const rows = result.rows.map((r) => {
+        const gross_bags = r.bags != null ? Number(r.bags) : 0;
+        const gross_quantity = Number(r.quantity);
+        const gross_sale_amount = Number(r.sale_amount);
+        const credit_bags = Number(r.credit_bags);
+        const credit_quantity = Number(r.credit_quantity);
+        const credit_amount = Number(r.credit_amount);
+        return {
+          invoice_dispatch_id: r.invoice_dispatch_id,
+          invoice_dispatch_line_id: r.invoice_dispatch_line_id,
+          invoice_number: r.invoice_number,
+          dispatch_date: r.dispatch_date,
+          sales_sauda_id: r.sales_sauda_id,
+          order_number: r.order_number,
+          sales_party_id: r.sales_party_id,
+          party_name: r.party_name,
+          product_id: r.product_id,
+          product_name: r.product_name,
+          rice_type: r.rice_type,
+          packaging_id: r.packaging_id,
+          rate: Number(r.rate),
+          gross_bags,
+          gross_quantity,
+          gross_sale_amount,
+          credit_bags,
+          credit_quantity,
+          credit_amount,
+          bags: netNonNegative(gross_bags, credit_bags),
+          quantity: netNonNegative(gross_quantity, credit_quantity),
+          sale_amount: netMoney(gross_sale_amount, credit_amount),
+        };
+      });
+
+      const gross_bags = rows.reduce((s, r) => s + r.gross_bags, 0);
+      const gross_quantity = rows.reduce((s, r) => s + r.gross_quantity, 0);
+      const gross_sale_amount = round2(rows.reduce((s, r) => s + r.gross_sale_amount, 0));
+      const credit_bags = rows.reduce((s, r) => s + r.credit_bags, 0);
+      const credit_quantity = rows.reduce((s, r) => s + r.credit_quantity, 0);
+      const credit_amount = round2(rows.reduce((s, r) => s + r.credit_amount, 0));
 
       return {
         salesman_id: salesmanId,
@@ -321,11 +564,15 @@ export class SalesmanReportService {
         rice_type: riceType,
         summary: {
           row_count: rows.length,
-          total_bags: rows.reduce((s, r) => s + r.bags, 0),
-          total_quantity: rows.reduce((s, r) => s + r.quantity, 0),
-          total_sale_amount: Number(
-            rows.reduce((s, r) => s + r.sale_amount, 0).toFixed(2)
-          ),
+          total_bags: netNonNegative(gross_bags, credit_bags),
+          total_quantity: netNonNegative(gross_quantity, credit_quantity),
+          total_sale_amount: netMoney(gross_sale_amount, credit_amount),
+          gross_bags,
+          gross_quantity,
+          gross_sale_amount,
+          credit_bags,
+          credit_quantity,
+          credit_amount,
         },
         rows,
       };
@@ -342,6 +589,9 @@ export class SalesmanReportService {
         bags: string;
         quantity: string;
         sale_amount: string;
+        credit_bags: string;
+        credit_quantity: string;
+        credit_amount: string;
       }>(
         `SELECT
            ss.id AS sales_sauda_id,
@@ -352,11 +602,15 @@ export class SalesmanReportService {
            COUNT(DISTINCT d.id)::text AS invoice_count,
            COALESCE(SUM(dl.packet_count), 0)::text AS bags,
            COALESCE(SUM(dl.quantity), 0)::text AS quantity,
-           COALESCE(SUM(dl.amount), 0)::text AS sale_amount
+           COALESCE(SUM(dl.amount), 0)::text AS sale_amount,
+           COALESCE(SUM(COALESCE(cn_agg.credit_bags, 0)), 0)::text AS credit_bags,
+           COALESCE(SUM(COALESCE(cn_agg.credit_quantity, 0)), 0)::text AS credit_quantity,
+           COALESCE(SUM(COALESCE(cn_agg.credit_amount, 0)), 0)::text AS credit_amount
          FROM invoice_dispatches d
          JOIN sales_saudas ss ON ss.id = d.sales_sauda_id
          JOIN invoice_dispatch_lines dl ON dl.invoice_dispatch_id = d.id
          LEFT JOIN sales_parties sp ON sp.id = ss.sales_party_id
+         ${lineCreditJoin}
          WHERE ${baseWhere}
          GROUP BY ss.id, ss.order_number, ss.sales_party_id
          ORDER BY MIN(COALESCE(d.dispatch_date, d.created_at::date)) DESC,
@@ -364,17 +618,38 @@ export class SalesmanReportService {
         baseParams
       );
 
-      const rows = result.rows.map((r) => ({
-        sales_sauda_id: r.sales_sauda_id,
-        order_number: r.order_number,
-        sales_party_id: r.sales_party_id,
-        party_name: r.party_name,
-        first_dispatch_date: r.first_dispatch_date,
-        invoice_count: Number(r.invoice_count),
-        bags: Number(r.bags),
-        quantity: Number(r.quantity),
-        sale_amount: Number(r.sale_amount),
-      }));
+      const rows = result.rows.map((r) => {
+        const gross_bags = Number(r.bags);
+        const gross_quantity = Number(r.quantity);
+        const gross_sale_amount = Number(r.sale_amount);
+        const credit_bags = Number(r.credit_bags);
+        const credit_quantity = Number(r.credit_quantity);
+        const credit_amount = Number(r.credit_amount);
+        return {
+          sales_sauda_id: r.sales_sauda_id,
+          order_number: r.order_number,
+          sales_party_id: r.sales_party_id,
+          party_name: r.party_name,
+          first_dispatch_date: r.first_dispatch_date,
+          invoice_count: Number(r.invoice_count),
+          gross_bags,
+          gross_quantity,
+          gross_sale_amount,
+          credit_bags,
+          credit_quantity,
+          credit_amount,
+          bags: netNonNegative(gross_bags, credit_bags),
+          quantity: netNonNegative(gross_quantity, credit_quantity),
+          sale_amount: netMoney(gross_sale_amount, credit_amount),
+        };
+      });
+
+      const gross_bags = rows.reduce((s, r) => s + r.gross_bags, 0);
+      const gross_quantity = rows.reduce((s, r) => s + r.gross_quantity, 0);
+      const gross_sale_amount = round2(rows.reduce((s, r) => s + r.gross_sale_amount, 0));
+      const credit_bags = rows.reduce((s, r) => s + r.credit_bags, 0);
+      const credit_quantity = rows.reduce((s, r) => s + r.credit_quantity, 0);
+      const credit_amount = round2(rows.reduce((s, r) => s + r.credit_amount, 0));
 
       return {
         salesman_id: salesmanId,
@@ -385,11 +660,15 @@ export class SalesmanReportService {
         rice_type: null,
         summary: {
           row_count: rows.length,
-          total_bags: rows.reduce((s, r) => s + r.bags, 0),
-          total_quantity: rows.reduce((s, r) => s + r.quantity, 0),
-          total_sale_amount: Number(
-            rows.reduce((s, r) => s + r.sale_amount, 0).toFixed(2)
-          ),
+          total_bags: netNonNegative(gross_bags, credit_bags),
+          total_quantity: netNonNegative(gross_quantity, credit_quantity),
+          total_sale_amount: netMoney(gross_sale_amount, credit_amount),
+          gross_bags,
+          gross_quantity,
+          gross_sale_amount,
+          credit_bags,
+          credit_quantity,
+          credit_amount,
         },
         rows,
       };
@@ -406,6 +685,9 @@ export class SalesmanReportService {
       bags: string;
       quantity: string;
       sale_amount: string;
+      credit_bags: string;
+      credit_quantity: string;
+      credit_amount: string;
     }>(
       `SELECT
          ss.sales_party_id,
@@ -416,11 +698,15 @@ export class SalesmanReportService {
          COUNT(DISTINCT d.id)::text AS invoice_count,
          COALESCE(SUM(dl.packet_count), 0)::text AS bags,
          COALESCE(SUM(dl.quantity), 0)::text AS quantity,
-         COALESCE(SUM(dl.amount), 0)::text AS sale_amount
+         COALESCE(SUM(dl.amount), 0)::text AS sale_amount,
+         COALESCE(SUM(COALESCE(cn_agg.credit_bags, 0)), 0)::text AS credit_bags,
+         COALESCE(SUM(COALESCE(cn_agg.credit_quantity, 0)), 0)::text AS credit_quantity,
+         COALESCE(SUM(COALESCE(cn_agg.credit_amount, 0)), 0)::text AS credit_amount
        FROM invoice_dispatches d
        JOIN sales_saudas ss ON ss.id = d.sales_sauda_id
        JOIN invoice_dispatch_lines dl ON dl.invoice_dispatch_id = d.id
        LEFT JOIN sales_parties sp ON sp.id = ss.sales_party_id
+       ${lineCreditJoin}
        WHERE ${baseWhere}
        GROUP BY ss.sales_party_id
        ORDER BY MAX(COALESCE(d.dispatch_date, d.created_at::date)) DESC,
@@ -428,17 +714,31 @@ export class SalesmanReportService {
       baseParams
     );
 
-    let rows = result.rows.map((r) => ({
-      sales_party_id: r.sales_party_id,
-      party_name: r.party_name,
-      first_sale_date: r.first_sale_date,
-      last_sale_date: r.last_sale_date,
-      order_count: Number(r.order_count),
-      invoice_count: Number(r.invoice_count),
-      bags: Number(r.bags),
-      quantity: Number(r.quantity),
-      sale_amount: Number(r.sale_amount),
-    }));
+    let rows = result.rows.map((r) => {
+      const gross_bags = Number(r.bags);
+      const gross_quantity = Number(r.quantity);
+      const gross_sale_amount = Number(r.sale_amount);
+      const credit_bags = Number(r.credit_bags);
+      const credit_quantity = Number(r.credit_quantity);
+      const credit_amount = Number(r.credit_amount);
+      return {
+        sales_party_id: r.sales_party_id,
+        party_name: r.party_name,
+        first_sale_date: r.first_sale_date,
+        last_sale_date: r.last_sale_date,
+        order_count: Number(r.order_count),
+        invoice_count: Number(r.invoice_count),
+        gross_bags,
+        gross_quantity,
+        gross_sale_amount,
+        credit_bags,
+        credit_quantity,
+        credit_amount,
+        bags: netNonNegative(gross_bags, credit_bags),
+        quantity: netNonNegative(gross_quantity, credit_quantity),
+        sale_amount: netMoney(gross_sale_amount, credit_amount),
+      };
+    });
 
     if (view === 'new_customers') {
       // Lifetime first sale for salesman must fall in [from, to] (same as monthly KPI)
@@ -465,11 +765,16 @@ export class SalesmanReportService {
         if (!first) return false;
         if (filters.from && first < filters.from) return false;
         if (filters.to && first > filters.to) return false;
-        // If no from/to, "new" in an unbounded period = all parties that ever had a first sale
-        // (same as monthly when no dates: all parties count as having a first sale sometime)
         return true;
       });
     }
+
+    const gross_bags = rows.reduce((s, r) => s + r.gross_bags, 0);
+    const gross_quantity = rows.reduce((s, r) => s + r.gross_quantity, 0);
+    const gross_sale_amount = round2(rows.reduce((s, r) => s + r.gross_sale_amount, 0));
+    const credit_bags = rows.reduce((s, r) => s + r.credit_bags, 0);
+    const credit_quantity = rows.reduce((s, r) => s + r.credit_quantity, 0);
+    const credit_amount = round2(rows.reduce((s, r) => s + r.credit_amount, 0));
 
     return {
       salesman_id: salesmanId,
@@ -480,11 +785,15 @@ export class SalesmanReportService {
       rice_type: null,
       summary: {
         row_count: rows.length,
-        total_bags: rows.reduce((s, r) => s + r.bags, 0),
-        total_quantity: rows.reduce((s, r) => s + r.quantity, 0),
-        total_sale_amount: Number(
-          rows.reduce((s, r) => s + r.sale_amount, 0).toFixed(2)
-        ),
+        total_bags: netNonNegative(gross_bags, credit_bags),
+        total_quantity: netNonNegative(gross_quantity, credit_quantity),
+        total_sale_amount: netMoney(gross_sale_amount, credit_amount),
+        gross_bags,
+        gross_quantity,
+        gross_sale_amount,
+        credit_bags,
+        credit_quantity,
+        credit_amount,
       },
       rows,
     };
@@ -627,6 +936,8 @@ export class SalesmanReportService {
       invoice_date: string | null;
       due_date: string | null;
       payment_terms: string | null;
+      invoice_amount: string;
+      credit_amount: string;
       outstanding_amount: string;
       ageing_days: string;
     }>(
@@ -647,7 +958,10 @@ export class SalesmanReportService {
            'YYYY-MM-DD'
          ) AS due_date,
          ss.payment_terms AS payment_terms,
-         COALESCE(SUM(dl.amount), 0)::text AS outstanding_amount,
+         COALESCE(inv.invoice_amount, 0)::text AS invoice_amount,
+         COALESCE(cred.credit_amount, 0)::text AS credit_amount,
+         GREATEST(0, COALESCE(inv.invoice_amount, 0) - COALESCE(cred.credit_amount, 0))::text
+           AS outstanding_amount,
          (
            CURRENT_DATE
            - (
@@ -664,13 +978,23 @@ export class SalesmanReportService {
        JOIN sales_saudas ss ON ss.id = d.sales_sauda_id
        LEFT JOIN salesmen sm ON sm.id = ss.salesman_id
        LEFT JOIN sales_parties sp ON sp.id = ss.sales_party_id
-       JOIN invoice_dispatch_lines dl ON dl.invoice_dispatch_id = d.id
+       LEFT JOIN (
+         SELECT invoice_dispatch_id, COALESCE(SUM(amount), 0) AS invoice_amount
+         FROM invoice_dispatch_lines
+         GROUP BY invoice_dispatch_id
+       ) inv ON inv.invoice_dispatch_id = d.id
+       LEFT JOIN (
+         SELECT
+           cn.invoice_dispatch_id,
+           COALESCE(SUM(cn.total_credit_amount), 0) AS credit_amount
+         FROM credit_notes cn
+         WHERE cn.status = 'posted'
+         GROUP BY cn.invoice_dispatch_id
+       ) cred ON cred.invoice_dispatch_id = d.id
        WHERE d.status = 'confirmed'
          AND ss.salesman_id = $1
          AND ss.movement_type = 'sale'
-       GROUP BY
-         ss.salesman_id, sm.name, d.party_name, sp.business_name,
-         d.internal_invoice_number, d.dispatch_date, d.created_at, ss.payment_terms
+         AND GREATEST(0, COALESCE(inv.invoice_amount, 0) - COALESCE(cred.credit_amount, 0)) > 0.009
        ORDER BY due_date ASC NULLS LAST, d.internal_invoice_number`,
       [salesmanId]
     );
@@ -685,6 +1009,8 @@ export class SalesmanReportService {
         invoice_date: r.invoice_date,
         due_date: r.due_date,
         payment_terms: r.payment_terms,
+        invoice_amount: Number(r.invoice_amount),
+        credit_amount: Number(r.credit_amount),
         outstanding_amount: Number(r.outstanding_amount),
         ageing_days: ageingDays,
         ageing_bucket: ageingBucket(ageingDays),

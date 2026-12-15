@@ -2,6 +2,7 @@ import Joi from 'joi';
 import {
   COUPON_BATCH_STATUSES,
   COUPON_STATUSES,
+  MAX_DISTRIBUTOR_REDEEM_COUPONS,
   PROMOTION_RULE_TYPES,
 } from '../constants/coupon-status';
 import { kycVerificationDetailsSchema } from './validators';
@@ -377,12 +378,12 @@ export const redemptionListQuerySchema = Joi.object({
   limit: Joi.number().integer().min(1).max(200).optional(),
 });
 
-/** Distributor invoice redeem — selection (required mode; max 100 coupons total). */
+/** Distributor invoice redeem — selection (required mode; max coupons per request). */
 export const distributorRedeemSelectionSchema = Joi.object({
   mode: Joi.string().valid('next_available', 'serial_range', 'serial_ranges').required(),
   count: Joi.when('mode', {
     is: 'next_available',
-    then: Joi.number().integer().min(1).max(100).required(),
+    then: Joi.number().integer().min(1).max(MAX_DISTRIBUTOR_REDEEM_COUPONS).required(),
     otherwise: Joi.forbidden(),
   }),
   from_serial: Joi.when('mode', {
@@ -403,12 +404,20 @@ export const distributorRedeemSelectionSchema = Joi.object({
 });
 
 export const distributorRedeemPreviewSchema = Joi.object({
-  invoice_dispatch_id: Joi.string().uuid().required(),
+  invoice_dispatch_id: Joi.string().uuid().optional(),
+  sales_party_id: Joi.string().uuid().optional(),
   selection: distributorRedeemSelectionSchema.required(),
-});
+}).xor('invoice_dispatch_id', 'sales_party_id');
 
 export const distributorRedeemConfirmSchema = distributorRedeemPreviewSchema.keys({
   idempotency_key: Joi.string().required().max(64),
+});
+
+export const distributorRedeemPartyListQuerySchema = Joi.object({
+  search: Joi.string().trim().max(200).optional().allow(''),
+  q: Joi.string().trim().max(200).optional().allow(''),
+  page: Joi.number().integer().min(1).optional(),
+  limit: Joi.number().integer().min(1).max(200).optional(),
 });
 
 export const distributorRedeemInvoiceListQuerySchema = Joi.object({

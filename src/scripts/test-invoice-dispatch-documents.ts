@@ -1,5 +1,6 @@
 /**
- * Invoice-dispatch document policy: 100 km split, 3-day grace, either-file gate.
+ * Invoice-dispatch document policy: 100 km split, 3-day grace, soft overdue warnings
+ * (create next invoice is never blocked for missing bilti/receiving).
  *
  *   npx ts-node src/scripts/test-invoice-dispatch-documents.ts
  *
@@ -205,25 +206,27 @@ function runUnitTests() {
     if (!c.enforced) throw new Error('enforced');
   });
 
-  run('confirmed under-100 is overdue the day after due date', () => {
+  run('confirmed under-100 is overdue the day after due date (soft — never blocks create)', () => {
     const c = buildDocumentCompliance(
       fakeDispatch({ dispatch_date: '2026-08-13', distance_km: 42, status: 'confirmed' }),
       today
     );
     if (c.due_date !== '2026-08-16') throw new Error(`due ${c.due_date}`);
-    if (!c.is_overdue || !c.blocks_next_bill) throw new Error('should block');
+    if (!c.is_overdue) throw new Error('should be overdue');
+    if (c.blocks_next_bill) throw new Error('must not block next bill');
+    if (!c.is_recommendation) throw new Error('overdue preferred should be recommendation');
   });
 
-  run('draft under-100 past due does not block', () => {
+  run('draft under-100 past due does not mark overdue', () => {
     const c = buildDocumentCompliance(
       fakeDispatch({ dispatch_date: '2026-08-10', distance_km: 20, status: 'draft' }),
       today
     );
-    if (c.is_overdue || c.blocks_next_bill) throw new Error('draft must not block');
+    if (c.is_overdue || c.blocks_next_bill) throw new Error('draft must not be overdue/block');
     if (c.required_document !== 'receiving_doc') throw new Error('still required for UI');
   });
 
-  run('receiving document clears the under-100 block', () => {
+  run('receiving document clears overdue', () => {
     const c = buildDocumentCompliance(
       fakeDispatch({
         dispatch_date: '2026-08-10',
@@ -237,7 +240,7 @@ function runUnitTests() {
     if (c.is_recommendation) throw new Error('preferred is on file');
   });
 
-  run('bilti on under-100 unblocks create but keeps recommended receiving', () => {
+  run('bilti on under-100 clears neither-file overdue but keeps recommended receiving', () => {
     const c = buildDocumentCompliance(
       fakeDispatch({
         dispatch_date: '2026-08-10',
@@ -246,7 +249,7 @@ function runUnitTests() {
       }),
       today
     );
-    if (c.blocks_next_bill) throw new Error('either file must unblock create');
+    if (c.blocks_next_bill) throw new Error('must never block next bill');
     if (!c.is_overdue) throw new Error('preferred receiving is still missing');
     if (!c.is_recommendation) throw new Error('warning must be recommendation');
     if (c.required_document !== 'receiving_doc') throw new Error('still ask for receiving');
@@ -261,9 +264,8 @@ function runUnitTests() {
     if (missing.required_document !== 'bilti' || !missing.is_recommendation) {
       throw new Error('expected recommended bilti');
     }
-    if (!missing.is_overdue || !missing.blocks_next_bill) {
-      throw new Error('missing both documents should block');
-    }
+    if (!missing.is_overdue) throw new Error('missing preferred should be overdue');
+    if (missing.blocks_next_bill) throw new Error('must not block next bill');
 
     const withLr = buildDocumentCompliance(
       fakeDispatch({
@@ -278,7 +280,7 @@ function runUnitTests() {
     }
   });
 
-  run('receiving on over-100 unblocks create but keeps recommended bilti', () => {
+  run('receiving on over-100 keeps recommended bilti (never blocks create)', () => {
     const c = buildDocumentCompliance(
       fakeDispatch({
         dispatch_date: '2026-08-10',
@@ -287,7 +289,7 @@ function runUnitTests() {
       }),
       today
     );
-    if (c.blocks_next_bill) throw new Error('either file must unblock create');
+    if (c.blocks_next_bill) throw new Error('must never block next bill');
     if (!c.is_overdue) throw new Error('preferred bilti is still missing');
     if (!c.is_recommendation) throw new Error('warning must be recommendation');
     if (c.required_document !== 'bilti') throw new Error('still ask for bilti');
@@ -470,33 +472,41 @@ async function runHttpTests() {
       await request('GET', `/invoice-dispatches/${dispatchId}`, token)
     )?.document_compliance;
     assert(
-      'Confirmed overdue invoice blocks next bill',
-      afterConfirm?.is_overdue === true && afterConfirm?.blocks_next_bill === true,
+      'Confirmed overdue invoice is soft-overdue but does not block next bill',
+      afterConfirm?.is_overdue === true && afterConfirm?.blocks_next_bill === false,
       JSON.stringify(afterConfirm)
     );
 
-    const eligBlocked = unwrap(
+    const eligSoft = unwrap(
       await request('GET', '/invoice-dispatches/next-bill-eligibility', token)
     );
     assert(
-      'Eligibility lists the overdue receiving document',
-      eligBlocked?.allowed === false &&
-        eligBlocked?.blocked_by?.[0]?.id === dispatchId &&
-        eligBlocked?.blocked_by?.[0]?.missing_document === 'receiving_doc',
-      JSON.stringify(eligBlocked)
+      'Eligibility always allows create; may still list overdue docs for UI',
+      eligSoft?.allowed === true &&
+        Array.isArray(eligSoft?.blocked_by) &&
+        eligSoft.blocked_by.some(
+          (b: { id?: string; missing_document?: string }) =>
+            b.id === dispatchId && b.missing_document === 'receiving_doc'
+        ),
+      JSON.stringify(eligSoft)
     );
 
-    const blockedCreate = await request('POST', '/invoice-dispatches', token, {
+    const softCreate = await request('POST', '/invoice-dispatches', token, {
       sales_sauda_id: saudaId,
       godown_id: godownId,
       dispatch_date: todayYmd(),
       distance_km: 10,
     });
     assert(
-      'Creating another draft is blocked (409)',
-      blockedCreate.status === 409,
-      `${blockedCreate.status}: ${msgOf(blockedCreate)}`
+      'Creating another draft is allowed even with overdue docs (not 409)',
+      softCreate.status !== 409,
+      `${softCreate.status}: ${msgOf(softCreate)}`
     );
+    // Clean up extra draft if create succeeded (same sauda may conflict / validate)
+    const softCreateId = unwrap(softCreate)?.id as string | undefined;
+    if (softCreate.status === 200 && softCreateId) {
+      await request('DELETE', `/invoice-dispatches/${softCreateId}`, token);
+    }
 
     const form = new FormData();
     form.append('file', new Blob([PNG_1X1], { type: 'image/png' }), 'receiving.png');
