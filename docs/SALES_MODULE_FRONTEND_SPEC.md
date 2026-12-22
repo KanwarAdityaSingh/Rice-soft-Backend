@@ -49,7 +49,7 @@ All routes are under the base. `:id` denotes UUID path parameter.
 
 ### 3.1 Sales Sauda
 
-**Purpose:** A sales order (sauda) with a customer and line items (product, quantity, rate). Created as draft; can be updated in any status (`draft`, `order`, `cancelled`). **Finalize** (draft → `order`) assigns `order_number`.
+**Purpose:** A sales order (sauda) with a customer and line items (product, quantity, rate). Created as draft; full update (`PUT /sales-saudas/:id`) is allowed only while status is `draft` **and** no invoice dispatch exists. After that, only the salesman can be changed via `PATCH /sales-saudas/:id/salesman`. **Finalize** (draft → `order`) assigns `order_number`.
 
 **Status:** `draft` | `order` | `cancelled`.
 
@@ -271,8 +271,13 @@ The following describes the order of operations and constraints so the frontend 
 ### 4.1 Sales Sauda
 
 1. **Create** a sales sauda with `customer_id` (vendor used as customer) and optional `lines` (product, quantity, rate). Status is `draft`.
-2. **Update** (and **delete**) are allowed only while status is `draft`.
-3. **Finalize** is allowed only when status is `draft` and there is at least one line. After finalize, status becomes `order` and `order_number` is set. No further update or delete.
+2. **Update** (`PUT /sales-saudas/:id`) is allowed only while status is `draft` and the sauda has no invoice dispatch. Otherwise it returns **409**. `PUT` cannot set `status: "order"`; use finalize.
+3. **Finalize** is allowed only when status is `draft` and there is at least one line. After finalize, status becomes `order` and `order_number` is set. No further full update.
+4. **Change salesman** (`PATCH /sales-saudas/:id/salesman`) is allowed on `draft` and `order` saudas, including ones that already have invoices. Body:
+   ```json
+   { "salesman_id": "<uuid> | null", "salesman_commission_type": "...", "salesman_commission_config": { } }
+   ```
+   `salesman_id` is required (send `null` to remove). The commission type and config are optional but must be sent together. If omitted, the sauda's current commission snapshot is kept and validated against the new salesman. Lines, rates, discounts and status are never touched. Commission already accrued on confirmed invoices stays with the previous salesman; only future invoice confirmations use the new one. The edit modal for `order` saudas (or any sauda with invoices) should show only the salesman field and call this endpoint.
 
 ### 4.2 Invoice Dispatch
 

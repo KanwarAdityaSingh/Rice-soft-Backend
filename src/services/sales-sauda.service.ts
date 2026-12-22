@@ -828,6 +828,11 @@ export class SalesSaudaService {
     const existing = await salesSaudaDAO.findById(id);
     if (!existing) throw new NotFoundError('Sales sauda not found');
 
+    await this.assertSaudaFullyEditable(existing);
+    if (data.status === 'order') {
+      throw new ConflictError('Use POST /sales-saudas/:id/finalize to move a draft to order');
+    }
+
     const touchesMovement =
       data.movement_type !== undefined ||
       data.from_godown_id !== undefined ||
@@ -1134,6 +1139,104 @@ export class SalesSaudaService {
 
     const deleted = await salesSaudaDAO.delete(id);
     if (!deleted) throw new NotFoundError('Sales sauda not found');
+  }
+
+  /**
+   * Full edits recreate sauda lines; invoice_dispatch_lines.sales_sauda_line_id is
+   * ON DELETE SET NULL, so recreating lines after invoicing orphans the invoice lines
+   * (lost discount, wrong remaining qty). Only untouched drafts may be fully edited.
+   */
+  private async assertSaudaFullyEditable(existing: SalesSauda): Promise<void> {
+    if (existing.status !== 'draft') {
+      throw new ConflictError(
+        `Sales sauda in status '${existing.status}' cannot be edited; only the salesman can be changed via PATCH /sales-saudas/:id/salesman`
+      );
+    }
+    const dispatchCount = await db.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS count FROM invoice_dispatches WHERE sales_sauda_id = $1`,
+      [existing.id]
+    );
+    if (Number(dispatchCount.rows[0]?.count ?? 0) > 0) {
+      throw new ConflictError(
+        'Sales sauda has invoice dispatch(es) and cannot be edited; only the salesman can be changed via PATCH /sales-saudas/:id/salesman'
+      );
+    }
+  }
+
+  /**
+   * Change only the salesman (and commission snapshot) on a draft or finalized sauda.
+   * Lines, status and amounts are untouched. Commission already accrued on confirmed
+   * dispatches stays with the salesman it was posted to.
+   */
+  async updateSalesman(
+    id: string,
+    data: {
+      salesman_id: string | null;
+      salesman_commission_type?: SalesmanCommissionType | null;
+      salesman_commission_config?: SalesmanCommissionConfig | null;
+    },
+    userId?: string
+  ): Promise<
+    SalesSauda & {
+      lines?: any[];
+      salesman_commission_preview?: number | null;
+      broker_commission_preview?: number | null;
+    }
+  > {
+    const existing = await salesSaudaDAO.findById(id);
+    if (!existing) throw new NotFoundError('Sales sauda not found');
+    if (existing.status !== 'draft' && existing.status !== 'order') {
+      throw new ConflictError(`Cannot change salesman on sales sauda in status '${existing.status}'`);
+    }
+
+    await this.assertSalesmanAssignable(data.salesman_id, existing.salesman_id);
+
+    const typeProvided = data.salesman_commission_type !== undefined;
+    const configProvided = data.salesman_commission_config !== undefined;
+    const clearCommission =
+      data.salesman_id == null || existing.movement_type === 'godown_transfer';
+
+    let commission: {
+      salesman_commission_type: SalesmanCommissionType | null;
+      salesman_commission_config: SalesmanCommissionConfig | null;
+    };
+    if (clearCommission) {
+      if (
+        (typeProvided && data.salesman_commission_type != null) ||
+        (configProvided && data.salesman_commission_config != null)
+      ) {
+        throw new ValidationError(
+          existing.movement_type === 'godown_transfer'
+            ? 'Commission is not allowed for godown_transfer'
+            : 'salesman_id is required when setting commission'
+        );
+      }
+      commission = { salesman_commission_type: null, salesman_commission_config: null };
+    } else {
+      const existingLines = await salesSaudaLineDAO.findBySalesSaudaId(id);
+      const lineProductIds = existingLines
+        .filter((l) => l.line_type === 'product' && l.product_id)
+        .map((l) => l.product_id!) as string[];
+      commission = await this.resolveCommissionSnapshot({
+        movementType: existing.movement_type,
+        salesmanId: data.salesman_id,
+        type: data.salesman_commission_type,
+        config: data.salesman_commission_config,
+        typeProvided,
+        configProvided,
+        existing,
+        lineProductIds,
+      });
+    }
+
+    const updated = await salesSaudaDAO.update(id, {
+      salesman_id: data.salesman_id,
+      salesman_commission_type: commission.salesman_commission_type,
+      salesman_commission_config: commission.salesman_commission_config,
+      updated_by: userId,
+    });
+    if (!updated) throw new NotFoundError('Sales sauda not found');
+    return this.getById(id);
   }
 
   /** Downstream docs use ON DELETE RESTRICT — require them gone first. */

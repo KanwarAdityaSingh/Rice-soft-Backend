@@ -1056,6 +1056,16 @@ export const updateSalesSaudaSchema = Joi.object({
   .and('broker_commission', 'broker_commission_type')
   .min(1);
 
+/** PATCH /sales-saudas/:id/salesman — the only edit allowed after finalize / invoicing. */
+export const updateSalesSaudaSalesmanSchema = Joi.object({
+  salesman_id: Joi.string().uuid().allow(null).required(),
+  salesman_commission_type: Joi.string()
+    .optional()
+    .allow(null)
+    .valid(...SALESMAN_COMMISSION_TYPES),
+  salesman_commission_config: Joi.object().optional().allow(null),
+}).and('salesman_commission_type', 'salesman_commission_config');
+
 export const otherTransportChargeItemSchema = Joi.object({
   name: Joi.string().trim().min(1).max(255).required(),
   amount: Joi.number().min(0).precision(2).required(),

@@ -21,6 +21,12 @@ router.put(
   auditLog('UPDATE', 'sales_saudas'),
   salesSaudaController.update.bind(salesSaudaController)
 );
+router.patch(
+  '/:id/salesman',
+  authenticate,
+  auditLog('UPDATE', 'sales_saudas'),
+  salesSaudaController.updateSalesman.bind(salesSaudaController)
+);
 router.post(
   '/:id/clone',
   authenticate,

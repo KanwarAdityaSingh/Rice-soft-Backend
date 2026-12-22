@@ -4,7 +4,13 @@ import { salesSaudaDAO } from '../dao/sales-sauda.dao';
 import { ResponseHandler } from '../utils/response';
 import { parsePaginationQuery, toPaginatedResult } from '../utils/pagination';
 import { parseSearchQuery } from '../utils/search';
-import { validate, createSalesSaudaSchema, updateSalesSaudaSchema, uuidSchema } from '../utils/validators';
+import {
+  validate,
+  createSalesSaudaSchema,
+  updateSalesSaudaSchema,
+  updateSalesSaudaSalesmanSchema,
+  uuidSchema,
+} from '../utils/validators';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { SalesSaudaStatus, SalesSaudaType, SalesMovementType, UpdateSalesSaudaDTO } from '../models/sales-sauda.model';
 import type { Address } from '../models/vendor.model';
@@ -328,6 +334,30 @@ export class SalesSaudaController {
         userId
       );
       return ResponseHandler.success(res, formatSauda(sauda), 'Sales sauda updated successfully');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** PATCH /sales-saudas/:id/salesman — salesman-only edit; allowed on draft and order. */
+  async updateSalesman(req: AuthRequest, res: Response, next: NextFunction): Promise<Response | void> {
+    try {
+      const id = validate<string>(uuidSchema, req.params.id);
+      const body = validate<{
+        salesman_id: string | null;
+        salesman_commission_type?: string | null;
+        salesman_commission_config?: Record<string, unknown> | null;
+      }>(updateSalesSaudaSalesmanSchema, req.body);
+      const sauda = await salesSaudaService.updateSalesman(
+        id,
+        {
+          salesman_id: body.salesman_id,
+          salesman_commission_type: body.salesman_commission_type as any,
+          salesman_commission_config: body.salesman_commission_config as any,
+        },
+        req.user?.userId
+      );
+      return ResponseHandler.success(res, formatSauda(sauda), 'Salesman updated successfully');
     } catch (error) {
       next(error);
     }
